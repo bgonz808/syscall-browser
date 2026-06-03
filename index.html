@@ -1,0 +1,3780 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Linux x86-64 Syscall Timeline Explorer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<style>
+  :root {
+    /* Winamp MMD3-inspired: gunmetal shells, cold blue steel, neon LCD green. */
+    --bg: #070a0a;
+    --panel: #10161a;
+    --panel-2: #17212a;
+    --panel-3: #223142;
+    --fg: #e9ffd6;
+    --muted: #9bb1a9;
+    --muted-2: #5f706a;
+    --border: #344353;
+    --accent: #95ec1b;
+    --accent-2: #dff722;
+    --accent-3: #3a6ea5;
+    --lcd: #6fd517;
+    --lcd-dim: #236709;
+    --danger: #ff7b68;
+    --warn: #dff722;
+    --good: #95ec1b;
+    --shadow: 0 18px 60px rgba(0,0,0,.52);
+    --radius: 9px;
+    --radius-sm: 6px;
+    --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: "IBM Plex Sans", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --mono-tight: "IBM Plex Mono", "Cascadia Mono", "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --pixel: "Silkscreen", "IBM Plex Mono", ui-monospace, monospace;
+    --console: "VT323", "IBM Plex Mono", ui-monospace, monospace;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root { color-scheme: dark; }
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background:
+      radial-gradient(circle at 14% -6%, rgba(58,110,165,.28), transparent 26rem),
+      radial-gradient(circle at 88% 0%, rgba(149,236,27,.16), transparent 24rem),
+      linear-gradient(135deg, #050707 0%, #0b1011 48%, #07100a 100%);
+    color: var(--fg);
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1000;
+    opacity: .15;
+    mix-blend-mode: screen;
+    background:
+      repeating-linear-gradient(0deg, rgba(223,247,34,.13) 0 1px, transparent 1px 4px),
+      radial-gradient(circle at 50% 12%, rgba(149,236,27,.14), transparent 38rem);
+  }
+
+  a { color: var(--accent); }
+
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    backdrop-filter: blur(18px);
+    background: color-mix(in srgb, #070a0a 88%, transparent);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .shell {
+    width: min(1480px, calc(100vw - 16px));
+    margin: 0 auto;
+  }
+
+  .topbar {
+    display: flex;
+    gap: .65rem;
+    align-items: center;
+    justify-content: space-between;
+    padding: .55rem 0;
+  }
+
+  .brand {
+    min-width: 260px;
+  }
+
+  h1 {
+    font-size: clamp(1rem, 1.7vw, 1.28rem);
+    line-height: 1.1;
+    margin: 0;
+    letter-spacing: -.03em;
+  }
+
+  .subtitle {
+    margin-top: .18rem;
+    color: var(--muted);
+    font-size: .80rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .38rem;
+    justify-content: flex-end;
+  }
+
+  button, select, input, textarea {
+    font: inherit;
+    font-family: var(--sans);
+  }
+
+  button, .btn {
+    border: 1px solid var(--border);
+    background: linear-gradient(180deg, #223142, #10161a);
+    color: var(--fg);
+    border-radius: 999px;
+    padding: .44rem .68rem;
+    cursor: pointer;
+    box-shadow: 0 1px 0 rgba(255,255,255,.05) inset, inset 0 -1px 0 rgba(0,0,0,.5);
+    transition: transform .08s ease, border-color .15s ease, background .15s ease, opacity .15s ease;
+    user-select: none;
+  }
+
+  button:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .48; cursor: not-allowed; }
+
+  .primary {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 42%, #223142), #111a12);
+    border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
+    color: #f3ffd8;
+    text-shadow: 0 0 8px rgba(149,236,27,.45);
+  }
+
+  .danger {
+    border-color: color-mix(in srgb, var(--danger) 70%, var(--border));
+    color: #ffe1dc;
+  }
+  .wipe {
+    background: linear-gradient(180deg, #7b211b, #2a0b09);
+    border-color: #ff6b57;
+    color: #fff2ef;
+    text-shadow: 0 0 8px rgba(255,107,87,.38);
+  }
+  .ghost { background: transparent; }
+
+  main { padding: .65rem 0 2rem; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(260px, 310px) minmax(0, 1fr);
+    gap: .65rem;
+    align-items: start;
+  }
+
+  @media (max-width: 760px) {
+    .topbar { align-items: flex-start; flex-direction: column; }
+    .actions { justify-content: flex-start; }
+    .grid { grid-template-columns: 1fr; }
+  }
+
+  .panel {
+    background:
+      linear-gradient(180deg, rgba(68,84,98,.22), transparent 15%),
+      linear-gradient(135deg, #10161a, #0b0f12 58%, #111a12);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow), inset 0 1px 0 rgba(223,247,34,.06);
+    overflow: hidden;
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding: .42rem .52rem;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, rgba(58,110,165,.24), rgba(16,22,26,.20));
+  }
+
+  .panel-title {
+    margin: 0;
+    font-size: .98rem;
+    letter-spacing: -.01em;
+  }
+
+  .panel-body { padding: .65rem; }
+
+  .controls {
+    display: grid;
+    gap: .55rem;
+  }
+
+  .field label {
+    display: block;
+    font-size: .72rem;
+    color: var(--muted);
+    margin-bottom: .35rem;
+  }
+
+  input[type="text"], input[type="search"], textarea, select {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: .52rem .58rem;
+    background: #0b1708;
+    color: #dfff8a;
+    text-shadow: 0 0 8px rgba(149,236,27,.16);
+    outline: none;
+  }
+
+  input:focus, textarea:focus, select:focus {
+    border-color: color-mix(in srgb, var(--accent) 68%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  textarea {
+    min-height: 72px;
+    max-height: 145px;
+    resize: vertical;
+    font-family: var(--mono-tight);
+    font-size: .74rem;
+    line-height: 1.28;
+    letter-spacing: -.025em;
+    tab-size: 2;
+  }
+
+  .checkbox-row {
+    display: flex;
+    gap: .55rem;
+    align-items: center;
+    color: var(--muted);
+    font-size: .80rem;
+  }
+
+  .checkbox-row input { width: auto; }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .5rem;
+    margin-bottom: .65rem;
+  }
+
+  @media (max-width: 780px) {
+    .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .card {
+    background:
+      linear-gradient(180deg, rgba(58,110,165,.22), rgba(16,22,26,.96)),
+      radial-gradient(circle at 20% 0%, rgba(149,236,27,.10), transparent 70%);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: .62rem;
+    min-height: 64px;
+    box-shadow: inset 0 1px 0 rgba(223,247,34,.08);
+  }
+
+  .card .label {
+    color: var(--muted);
+    font-size: .74rem;
+    margin-bottom: .35rem;
+  }
+
+  .card .value {
+    font-family: var(--pixel);
+    font-weight: 700;
+    font-size: clamp(.92rem, 1.95vw, 1.28rem);
+    letter-spacing: -.02em;
+    color: var(--accent-2);
+    text-shadow: 0 0 12px rgba(149,236,27,.34);
+  }
+
+  .card .hint {
+    color: var(--muted-2);
+    font-size: .75rem;
+    margin-top: .25rem;
+  }
+
+  .tabs {
+    display: flex;
+    gap: .45rem;
+    flex-wrap: wrap;
+    padding: .52rem;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, rgba(34,49,66,.75), rgba(16,22,26,.55));
+  }
+
+  .tab {
+    border-radius: 999px;
+    padding: .48rem .75rem;
+    color: var(--muted);
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+
+  .tab.active {
+    color: var(--accent-2);
+    background: #0b1708;
+    border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+    box-shadow: 0 0 14px rgba(149,236,27,.12) inset;
+  }
+
+  .toolbar {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: .6rem;
+    padding: .52rem;
+    border-bottom: 1px solid var(--border);
+    align-items: center;
+  }
+
+  @media (max-width: 780px) {
+    .toolbar { grid-template-columns: 1fr; }
+  }
+
+  .table-wrap {
+    overflow: auto;
+    max-height: min(70vh, 860px);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+
+  th, td {
+    text-align: left;
+    padding: .42rem .52rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+    font-size: .82rem;
+  }
+
+  th {
+    position: sticky;
+    top: 0;
+    background: #1b2a37;
+    z-index: 5;
+    white-space: nowrap;
+    color: #dfff8a;
+    font-size: .74rem;
+    letter-spacing: .01em;
+    cursor: pointer;
+    user-select: none;
+    text-shadow: 0 0 7px rgba(149,236,27,.20);
+  }
+
+  th .sort {
+    color: var(--muted-2);
+    margin-left: .25rem;
+  }
+
+  tbody tr:hover {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
+
+  tbody tr.zero-row {
+    opacity: .48;
+  }
+
+  tbody tr.zero-row:hover {
+    opacity: .82;
+  }
+
+  .zero-cell {
+    color: #53664e;
+    opacity: .62;
+  }
+
+  .date-missing {
+    color: #53664e;
+    opacity: .56;
+  }
+
+  code, .mono {
+    font-family: var(--mono-tight);
+    font-size: .80em;
+    letter-spacing: -.02em;
+  }
+
+  .pill-list {
+    display: flex;
+    gap: .28rem;
+    flex-wrap: wrap;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid color-mix(in srgb, var(--lcd) 34%, var(--border));
+    border-radius: 999px;
+    padding: .16rem .38rem;
+    background: #0b1708;
+    color: #dfff8a;
+    text-shadow: 0 0 6px rgba(149,236,27,.20);
+    white-space: nowrap;
+    font-family: var(--pixel);
+    font-size: .66rem;
+  }
+
+  .muted { color: var(--muted); }
+  .good { color: var(--good); }
+  .warn { color: var(--warn); }
+  .danger-text { color: var(--danger); }
+
+  .chart {
+    padding: .65rem;
+  }
+
+  .bar-row {
+    display: grid;
+    grid-template-columns: 95px 1fr 72px;
+    gap: .7rem;
+    align-items: center;
+    margin: .38rem 0;
+    min-width: 480px;
+  }
+
+  .bar-track {
+    height: 14px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--panel-3) 74%, black);
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  }
+
+  .bar {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #3f8f0a, #95ec1b, #dff722);
+    box-shadow: 0 0 12px rgba(149,236,27,.32);
+    min-width: 2px;
+  }
+
+  .log {
+    font-family: var(--console);
+    font-size: .92rem;
+    line-height: 1.0;
+    letter-spacing: .005em;
+    background: #030602;
+    color: #cfff69;
+    text-shadow: 0 0 6px rgba(149,236,27,.22);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    padding: .42rem .52rem;
+    max-height: 138px;
+    overflow: auto;
+    white-space: pre-wrap;
+    tab-size: 2;
+  }
+
+  details {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: .65rem .75rem;
+    background: color-mix(in srgb, var(--panel-2) 64%, transparent);
+  }
+
+  details summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 620;
+  }
+
+  .footer-note {
+    color: var(--muted);
+    font-size: .82rem;
+    margin-top: 1rem;
+    line-height: 1.45;
+  }
+
+  .hidden { display: none !important; }
+
+  #tag-list, #candidate-paths, #log {
+    font-family: var(--mono-tight);
+    font-variant-ligatures: none;
+  }
+
+  #tag-list {
+    min-height: 84px;
+  }
+
+  #candidate-paths {
+    min-height: 70px;
+  }
+
+
+  /* compact source-edit fields */
+  #tag-list, #candidate-paths {
+    font-family: var(--mono-tight);
+    font-size: .68rem;
+    line-height: 1.18;
+    letter-spacing: -.03em;
+  }
+
+  .timeline-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem .6rem;
+    padding: .5rem .65rem;
+    border-bottom: 1px solid var(--border);
+    background: rgba(8, 16, 8, .38);
+  }
+
+  .timeline-controls label {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    color: var(--muted);
+    font-size: .74rem;
+  }
+
+  .timeline-controls select {
+    width: auto;
+    min-width: 122px;
+    padding: .32rem .45rem;
+  }
+
+  .timeline-wrap {
+    position: relative;
+    min-height: 250px;
+    padding: .6rem .7rem .85rem;
+    user-select: none;
+    overflow: auto;
+  }
+
+  .timeline-svg {
+    width: 100%;
+    height: 280px;
+    display: block;
+    min-width: 760px;
+  }
+
+  .timeline-axis,
+  .timeline-grid {
+    stroke: rgba(159, 196, 143, .22);
+    stroke-width: 1;
+    shape-rendering: crispEdges;
+  }
+
+  .timeline-label {
+    fill: #cfff69;
+    font-family: var(--mono-tight);
+    font-size: 10px;
+    opacity: .88;
+  }
+
+  .timeline-date {
+    fill: #6f815a;
+    font-family: var(--mono-tight);
+    font-size: 9px;
+  }
+
+  .timeline-bar {
+    fill: url(#barGrad);
+    stroke: rgba(223, 247, 34, .36);
+    stroke-width: 1;
+    filter: drop-shadow(0 0 4px rgba(149, 236, 27, .35));
+    cursor: pointer;
+  }
+
+  .timeline-bar.zero {
+    fill: rgba(83, 102, 78, .28);
+    stroke: rgba(83, 102, 78, .28);
+    filter: none;
+  }
+
+  .timeline-bar.baseline {
+    fill: rgba(223, 247, 34, .75);
+  }
+
+  .timeline-bar.outside-selection {
+    opacity: .25;
+  }
+
+  .timeline-bar.inside-selection {
+    opacity: 1;
+    stroke: #dff722;
+    stroke-width: 2;
+  }
+
+  .selection-band {
+    fill: rgba(149, 236, 27, .13);
+    stroke: rgba(223, 247, 34, .7);
+    stroke-width: 1;
+    pointer-events: none;
+  }
+
+  .selected-panel {
+    border-top: 1px solid var(--border);
+    padding: .55rem .65rem;
+    background: rgba(11, 23, 8, .42);
+  }
+
+  .selected-title {
+    color: var(--accent-2);
+    font-family: var(--pixel);
+    font-size: .72rem;
+    margin-bottom: .45rem;
+    text-shadow: 0 0 7px rgba(149,236,27,.22);
+  }
+
+  tbody tr.filtered-out {
+    display: none;
+  }
+
+
+  .timeline-hitbox {
+    fill: transparent;
+    cursor: crosshair;
+  }
+
+  .selection-handle {
+    fill: #dff722;
+    stroke: #0b1708;
+    stroke-width: 1;
+    cursor: ew-resize;
+    filter: drop-shadow(0 0 5px rgba(223,247,34,.45));
+  }
+
+  .selection-edge {
+    stroke: #dff722;
+    stroke-width: 2;
+    cursor: ew-resize;
+    pointer-events: stroke;
+  }
+
+  .timeline-zoom-note {
+    color: var(--muted-2);
+    font-size: .70rem;
+    padding: 0 .65rem .45rem;
+  }
+
+  .syscall-tooltip {
+    position: fixed;
+    z-index: 2000;
+    max-width: min(460px, calc(100vw - 24px));
+    background: #071006;
+    color: #dcff8a;
+    border: 1px solid color-mix(in srgb, var(--lcd) 52%, var(--border));
+    border-radius: var(--radius-sm);
+    box-shadow: 0 18px 48px rgba(0,0,0,.55), 0 0 18px rgba(149,236,27,.14) inset;
+    padding: .55rem .62rem;
+    font-family: var(--mono-tight);
+    font-size: .72rem;
+    line-height: 1.35;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity .08s ease, transform .08s ease;
+  }
+
+  .syscall-tooltip.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .tooltip-title {
+    font-family: var(--pixel);
+    color: var(--accent-2);
+    margin-bottom: .35rem;
+    text-shadow: 0 0 8px rgba(149,236,27,.3);
+  }
+
+  .tooltip-meta {
+    color: var(--muted);
+    margin-top: .35rem;
+  }
+
+
+  .source-badge {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    padding: .12rem .36rem;
+    border: 1px solid var(--border);
+    font-family: var(--mono-tight);
+    font-size: .68rem;
+    white-space: nowrap;
+  }
+
+  .source-badge.strong {
+    color: #dff722;
+    border-color: color-mix(in srgb, var(--lcd) 45%, var(--border));
+    background: rgba(11, 23, 8, .7);
+  }
+
+  .source-badge.weak {
+    color: #ffd166;
+    border-color: rgba(255, 209, 102, .42);
+    background: rgba(65, 48, 8, .42);
+  }
+
+  .source-badge.none {
+    color: #ff9b8f;
+    border-color: rgba(255, 123, 104, .46);
+    background: rgba(64, 12, 8, .42);
+  }
+
+  .discover-note {
+    color: var(--muted-2);
+    font-size: .72rem;
+    line-height: 1.3;
+  }
+
+  .binary-scan-panel {
+    padding: .6rem;
+    border-bottom: 1px solid var(--border);
+    background: rgba(8, 16, 8, .35);
+  }
+
+  .drop-zone {
+    border: 1px dashed color-mix(in srgb, var(--lcd) 46%, var(--border));
+    border-radius: var(--radius-sm);
+    background: rgba(11, 23, 8, .48);
+    padding: .75rem;
+    display: grid;
+    gap: .25rem;
+    color: var(--accent-2);
+    text-shadow: 0 0 8px rgba(149,236,27,.18);
+  }
+
+  .drop-zone.drag {
+    background: rgba(149,236,27,.10);
+    border-color: var(--accent-2);
+  }
+
+  .drop-zone span {
+    color: var(--muted);
+    font-size: .78rem;
+    text-shadow: none;
+  }
+
+  .drop-zone input {
+    margin-top: .35rem;
+  }
+
+  .binary-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .55rem;
+    align-items: center;
+    margin-top: .55rem;
+  }
+
+  .binary-controls label {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    color: var(--muted);
+    font-size: .76rem;
+  }
+
+  .binary-controls select {
+    width: auto;
+    min-width: 110px;
+    padding: .32rem .45rem;
+  }
+
+  .binary-cards {
+    margin-top: .55rem;
+    margin-bottom: 0;
+  }
+
+  .confidence-high { color: var(--good); }
+  .confidence-medium { color: var(--warn); }
+  .confidence-low { color: var(--danger); }
+
+  .tab.binary-tab {
+    border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+
+  .tab.binary-tab.active {
+    color: #071006;
+    background: linear-gradient(180deg, #dff722, #95ec1b);
+    text-shadow: none;
+  }
+
+  .binary-scan-panel {
+    padding: .72rem;
+  }
+
+  .drop-zone {
+    position: relative;
+    border: 2px dashed color-mix(in srgb, var(--lcd) 72%, var(--border));
+    border-radius: var(--radius);
+    background:
+      radial-gradient(circle at 8% 20%, rgba(223,247,34,.15), transparent 8rem),
+      linear-gradient(180deg, rgba(12, 35, 7, .88), rgba(5, 12, 4, .92));
+    padding: 1rem;
+    display: grid;
+    grid-template-columns: 3.2rem 1fr;
+    gap: .8rem;
+    align-items: center;
+    color: var(--accent-2);
+    text-shadow: 0 0 8px rgba(149,236,27,.18);
+    box-shadow: inset 0 0 0 1px rgba(223,247,34,.10), 0 0 22px rgba(149,236,27,.10);
+    min-height: 118px;
+  }
+
+  .drop-zone.drag {
+    background:
+      radial-gradient(circle at 10% 20%, rgba(223,247,34,.28), transparent 9rem),
+      linear-gradient(180deg, rgba(32, 72, 12, .92), rgba(8, 22, 5, .95));
+    border-color: var(--accent-2);
+    box-shadow: 0 0 28px rgba(149,236,27,.28), inset 0 0 0 1px rgba(223,247,34,.28);
+  }
+
+  .drop-zone strong {
+    display: block;
+    font-family: var(--pixel);
+    font-size: .92rem;
+    margin-bottom: .25rem;
+    color: var(--accent-2);
+  }
+
+  .drop-zone span {
+    display: block;
+    color: #b8cda1;
+    font-size: .82rem;
+    line-height: 1.35;
+    text-shadow: none;
+  }
+
+  .drop-zone .drop-sub {
+    color: var(--muted);
+    margin-top: .28rem;
+  }
+
+  .drop-icon {
+    display: grid;
+    place-items: center;
+    width: 3.2rem;
+    height: 3.2rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    border-radius: 10px;
+    background: #0b1708;
+    color: var(--accent-2);
+    font-size: 1.6rem;
+    box-shadow: 0 0 16px rgba(149,236,27,.16) inset;
+  }
+
+  .drop-zone input[type="file"] {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin-top: .25rem;
+    border: 1px solid color-mix(in srgb, var(--lcd) 36%, var(--border));
+    border-radius: var(--radius-sm);
+    padding: .45rem;
+    background: #0b1708;
+    color: #dfff8a;
+  }
+
+  .global-drop-overlay {
+    position: fixed;
+    inset: 18px;
+    z-index: 3000;
+    display: none;
+    place-items: center;
+    border: 3px dashed var(--accent-2);
+    border-radius: 14px;
+    background: rgba(5, 12, 4, .86);
+    color: var(--accent-2);
+    font-family: var(--pixel);
+    font-size: clamp(1rem, 3vw, 2rem);
+    text-align: center;
+    pointer-events: none;
+    box-shadow: 0 0 40px rgba(149,236,27,.35), inset 0 0 60px rgba(149,236,27,.12);
+  }
+
+  .global-drop-overlay.visible {
+    display: grid;
+  }
+
+</style>
+</head>
+<body>
+<header>
+  <div class="shell topbar">
+    <div class="brand">
+      <h1>Linux x86-64 Syscall Timeline Explorer</h1>
+      <div class="subtitle">Browser-only collector, parser, persistent cache, diff engine, and report viewer.</div>
+    </div>
+    <div class="actions">
+      <button id="discover-tags">Discover releases</button>
+      <button id="run-missing" class="primary">Run missing</button>
+      <button id="run-all">Force refresh</button>
+      <button id="refresh-dates">Refresh dates</button>
+      <button id="export-json">Export JSON</button>
+      <button id="export-tsv">Export TSV</button>
+      <button id="wipe-cache" class="danger wipe">Wipe cache</button>
+    </div>
+  </div>
+</header>
+
+<main class="shell">
+  <div class="grid">
+    <aside class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title">Collector settings</h2>
+        <span id="cache-state" class="muted mono">idle</span>
+      </div>
+      <div class="panel-body controls">
+        <div class="field">
+          <label for="base-url">Raw source base URL</label>
+          <input id="base-url" type="text" value="https://raw.githubusercontent.com/torvalds/linux">
+        </div>
+
+        <div class="field">
+          <label for="tag-list">Release tags, one per line</label>
+          <textarea id="tag-list" spellcheck="false"></textarea>
+        </div>
+
+        <div class="field">
+          <label for="candidate-paths">Candidate syscall source paths, one per line</label>
+          <textarea id="candidate-paths" spellcheck="false"></textarea>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="verify-sha" type="checkbox">
+          Re-hash cached raw files before using parsed cache
+        </label>
+
+        <label class="checkbox-row">
+          <input id="compact-view" type="checkbox" checked>
+          Compact syscall lists in overview table
+        </label>
+
+        <div class="field">
+          <label for="fetch-concurrency">Fetch concurrency</label>
+          <select id="fetch-concurrency">
+            <option value="1">1</option>
+            <option value="3">3</option>
+            <option value="6" selected>6</option>
+            <option value="10">10</option>
+          </select>
+        </div>
+
+        <details>
+          <summary>Trust and provenance notes</summary>
+          <p class="muted">
+            This page caches fetched raw syscall source snippets in IndexedDB and stores SHA-256 hashes. Exact introduced requires commit-level tracing; this browser tool reports first seen in sampled releases. Mouseover summaries are labeled by source: local-map, name-pattern, or none. Treat local-map/name-pattern as convenience metadata, not proof; unknowns tab shows gaps.
+            Browser-side reports are convenient, but rigorous provenance still benefits from a reproducible CLI collector.
+          </p>
+        </details>
+
+        <div class="log" id="log"></div>
+      </div>
+    </aside>
+
+    <section>
+      <div class="cards" id="cards"></div>
+
+      <div class="panel" style="margin-bottom:1rem;">
+        <div class="panel-header">
+          <h2 class="panel-title">Added syscalls per release transition</h2>
+          <span class="muted" id="chart-caption">No data yet</span>
+        </div>
+        <div class="timeline-controls">
+          <label>Timeline
+            <select id="timeline-mode">
+              <option value="release">Release order</option>
+              <option value="date">Date axis</option>
+            </select>
+          </label>
+          <label>Syscall order
+            <select id="syscall-order">
+              <option value="abi">ABI number</option>
+              <option value="alpha">A-Z</option>
+            </select>
+          </label>
+          <button id="clear-selection" class="ghost">Clear selection</button>
+          <button id="reset-zoom" class="ghost">Reset zoom</button>
+          <span id="selection-summary" class="muted mono">No span selected</span>
+        </div>
+        <div class="timeline-wrap" id="chart"></div>
+        <div class="selected-panel hidden" id="selected-panel">
+          <div class="selected-title">Selected span additions</div>
+          <div class="pill-list" id="selected-syscalls"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="tabs">
+          <div class="tab active" data-tab="overview">Overview</div>
+          <div class="tab" data-tab="firstSeen">First seen</div>
+          <div class="tab" data-tab="unknowns">Unknowns</div>
+          <div class="tab" data-tab="versions">Parsed versions</div>
+          <div class="tab binary-tab" data-tab="binaryScan">⬇ Binary scan</div>
+          <div class="tab" data-tab="rawCache">Raw cache</div>
+        </div>
+
+        <div class="binary-scan-panel hidden" id="binary-scan-panel">
+          <div class="drop-zone" id="binary-drop-zone">
+            <div class="drop-icon">⬇</div>
+            <div>
+              <strong>Drop binaries here</strong>
+              <span>ELF, .so, and .ko files. For now: ELF64 x86-64 direct syscall scan; ET_REL/.ko gets module-symbol analysis.</span>
+              <span class="drop-sub">Or click the file picker below. Nothing is executed; files are read locally in your browser.</span>
+            </div>
+            <input id="binary-file-input" type="file" multiple>
+          </div>
+          <div class="binary-controls">
+            <label>Target kernel
+              <select id="target-kernel"></select>
+            </label>
+            <label>
+              <input id="scan-all-bytes" type="checkbox">
+              Scan all bytes
+            </label>
+            <label>View
+              <select id="binary-view">
+                <option value="syscalls">Syscalls</option>
+                <option value="sites">Sites</option>
+                <option value="files">Files</option>
+                <option value="modules">Modules</option>
+              </select>
+            </label>
+            <button id="clear-binary-scan" class="ghost">Clear binaries</button>
+          </div>
+          <div class="cards binary-cards" id="binary-cards"></div>
+        </div>
+        <div class="toolbar">
+          <input id="filter" type="search" placeholder="Filter: version, syscall, subsystem, entrypoint, path...">
+          <select id="page-size">
+            <option value="25">25 rows</option>
+            <option value="50" selected>50 rows</option>
+            <option value="100">100 rows</option>
+            <option value="999999">All rows</option>
+          </select>
+          <div class="actions">
+            <button id="prev-page">Prev</button>
+            <button id="next-page">Next</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead id="thead"></thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+        <div class="panel-body footer-note" id="table-status">
+          No rows yet.
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+<div id="global-drop-overlay" class="global-drop-overlay">Drop ELF / .so / .ko files to scan</div>
+<div id="syscall-tooltip" class="syscall-tooltip"></div>
+
+<script>
+"use strict";
+
+const DB_NAME = "linux-syscall-cache-v1";
+const DB_VERSION = 2;
+
+const DEFAULT_TAGS = [
+  "v2.6.12", "v2.6.18", "v2.6.24", "v2.6.27", "v2.6.32", "v2.6.34", "v2.6.39",
+  "v3.0", "v3.1", "v3.2", "v3.3", "v3.4", "v3.5", "v3.6", "v3.7", "v3.8", "v3.9",
+  "v3.10", "v3.11", "v3.12", "v3.13", "v3.14", "v3.15", "v3.16", "v3.17", "v3.18", "v3.19",
+  "v4.0", "v4.1", "v4.2", "v4.3", "v4.4", "v4.5", "v4.6", "v4.7", "v4.8", "v4.9",
+  "v4.10", "v4.11", "v4.12", "v4.13", "v4.14", "v4.15", "v4.16", "v4.17", "v4.18", "v4.19", "v4.20",
+  "v5.0", "v5.1", "v5.2", "v5.3", "v5.4", "v5.5", "v5.6", "v5.7", "v5.8", "v5.9",
+  "v5.10", "v5.11", "v5.12", "v5.13", "v5.14", "v5.15", "v5.16", "v5.17", "v5.18", "v5.19",
+  "v6.0", "v6.1", "v6.2", "v6.3", "v6.4", "v6.5", "v6.6", "v6.7", "v6.8", "v6.9",
+  "v6.10", "v6.11", "v6.12", "v6.13", "v6.14", "v6.15", "v6.16", "v6.17", "v6.18", "v6.19",
+  "v7.0"
+];
+
+const DEFAULT_PATHS = [
+  "arch/x86/entry/syscalls/syscall_64.tbl",
+  "arch/x86/syscalls/syscall_64.tbl",
+  "arch/x86/include/asm/unistd_64.h",
+  "include/asm-x86_64/unistd.h"
+];
+
+const els = {
+  discoverTags: document.getElementById("discover-tags"),
+  runMissing: document.getElementById("run-missing"),
+  runAll: document.getElementById("run-all"),
+  refreshDates: document.getElementById("refresh-dates"),
+  exportJson: document.getElementById("export-json"),
+  exportTsv: document.getElementById("export-tsv"),
+  wipeCache: document.getElementById("wipe-cache"),
+  baseUrl: document.getElementById("base-url"),
+  tagList: document.getElementById("tag-list"),
+  candidatePaths: document.getElementById("candidate-paths"),
+  verifySha: document.getElementById("verify-sha"),
+  compactView: document.getElementById("compact-view"),
+  fetchConcurrency: document.getElementById("fetch-concurrency"),
+  cacheState: document.getElementById("cache-state"),
+  log: document.getElementById("log"),
+  cards: document.getElementById("cards"),
+  chart: document.getElementById("chart"),
+  chartCaption: document.getElementById("chart-caption"),
+  filter: document.getElementById("filter"),
+  pageSize: document.getElementById("page-size"),
+  prevPage: document.getElementById("prev-page"),
+  nextPage: document.getElementById("next-page"),
+  thead: document.getElementById("thead"),
+  tbody: document.getElementById("tbody"),
+  tableStatus: document.getElementById("table-status"),
+  timelineMode: document.getElementById("timeline-mode"),
+  syscallOrder: document.getElementById("syscall-order"),
+  clearSelection: document.getElementById("clear-selection"),
+  resetZoom: document.getElementById("reset-zoom"),
+  selectionSummary: document.getElementById("selection-summary"),
+  selectedPanel: document.getElementById("selected-panel"),
+  selectedSyscalls: document.getElementById("selected-syscalls"),
+  binaryScanPanel: document.getElementById("binary-scan-panel"),
+  binaryDropZone: document.getElementById("binary-drop-zone"),
+  globalDropOverlay: document.getElementById("global-drop-overlay"),
+  binaryFileInput: document.getElementById("binary-file-input"),
+  targetKernel: document.getElementById("target-kernel"),
+  scanAllBytes: document.getElementById("scan-all-bytes"),
+  clearBinaryScan: document.getElementById("clear-binary-scan"),
+  binaryView: document.getElementById("binary-view"),
+  binaryCards: document.getElementById("binary-cards"),
+  syscallTooltip: document.getElementById("syscall-tooltip")
+};
+
+let state = {
+  db: null,
+  activeTab: "overview",
+  sortKey: "curr_v",
+  sortDir: "asc",
+  page: 0,
+  parsedVersions: [],
+  rawCache: [],
+  tagDates: new Map(),
+  overview: [],
+  firstSeen: [],
+  unknowns: [],
+  firstSeenByName: new Map(),
+  selectedSpan: null,
+  timelineView: null,
+  timelineDrag: null,
+  binaryFiles: [],
+  binarySyscalls: [],
+  binarySites: [],
+  binaryModules: [],
+  binaryWarnings: [],
+  binaryView: "syscalls"
+};
+
+els.tagList.value = DEFAULT_TAGS.join("\n");
+els.candidatePaths.value = DEFAULT_PATHS.join("\n");
+
+function log(msg, newline = true) {
+  els.log.textContent += msg + (newline ? "\n" : "");
+  els.log.scrollTop = els.log.scrollHeight;
+}
+
+function setBusy(busy, label = "idle") {
+  els.cacheState.textContent = label;
+  for (const b of [els.discoverTags, els.runMissing, els.runAll, els.refreshDates].filter(Boolean)) b.disabled = busy;
+  if (els.wipeCache) els.wipeCache.disabled = false;
+}
+
+function normalizeTagTextarea() {
+  // Repair older broken output that inserted literal backslash-n between tags.
+  // Also tolerate commas/tabs/spaces before tag tokens.
+  const raw = els.tagList.value || "";
+  const normalized = raw
+    .replace(/\\n/g, "\n")
+    .replace(/[,\t ]+(?=v\d)/g, "\n")
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .join("\n");
+
+  if (normalized !== raw) els.tagList.value = normalized;
+}
+
+function linesFromTextArea(el) {
+  if (el === els.tagList) normalizeTagTextarea();
+  return el.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[c]));
+}
+
+function versionCompare(a, b) {
+  const pa = String(a).replace(/^v/, "").split(".").map(n => Number(n));
+  const pb = String(b).replace(/^v/, "").split(".").map(n => Number(n));
+  const max = Math.max(pa.length, pb.length);
+  for (let i = 0; i < max; i++) {
+    const da = Number.isFinite(pa[i]) ? pa[i] : 0;
+    const db = Number.isFinite(pb[i]) ? pb[i] : 0;
+    if (da !== db) return da - db;
+  }
+  return String(a).localeCompare(String(b));
+}
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+
+    const timeout = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error("IndexedDB open timed out; another tab may be blocking upgrade. Use Wipe cache or close other tabs."));
+      }
+    }, 6500);
+
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("raw_files")) db.createObjectStore("raw_files", { keyPath: "key" });
+      if (!db.objectStoreNames.contains("parsed_versions")) db.createObjectStore("parsed_versions", { keyPath: "tag" });
+      if (!db.objectStoreNames.contains("reports")) db.createObjectStore("reports", { keyPath: "name" });
+      if (!db.objectStoreNames.contains("tag_dates")) db.createObjectStore("tag_dates", { keyPath: "tag" });
+    };
+
+    req.onblocked = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timeout);
+        reject(new Error("IndexedDB upgrade blocked by another open tab. Close other copies of this page or use Wipe cache."));
+      }
+    };
+
+    req.onsuccess = () => {
+      if (settled) {
+        try { req.result.close(); } catch {}
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      resolve(req.result);
+    };
+
+    req.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(req.error);
+    };
+  });
+}
+
+function idbGet(db, storeName, key) {
+  if (!db) return Promise.reject(new Error(`IndexedDB is not open while reading ${storeName}`));
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readonly");
+    const req = tx.objectStore(storeName).get(key);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function idbPut(db, storeName, value) {
+  if (!db) return Promise.reject(new Error(`IndexedDB is not open while writing ${storeName}`));
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readwrite");
+    tx.objectStore(storeName).put(value);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function idbGetAll(db, storeName) {
+  if (!db) return Promise.reject(new Error(`IndexedDB is not open while listing ${storeName}`));
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readonly");
+    const req = tx.objectStore(storeName).getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function idbClear(db, storeName) {
+  if (!db) return Promise.reject(new Error(`IndexedDB is not open while clearing ${storeName}`));
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readwrite");
+    const req = tx.objectStore(storeName).clear();
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function gzipText(text) {
+  if (!("CompressionStream" in window)) {
+    return { encoding: "identity", blob: new Blob([text], { type: "text/plain" }) };
+  }
+  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+  return { encoding: "gzip", blob: await new Response(stream).blob() };
+}
+
+async function gunzipToText(blob, encoding) {
+  if (encoding === "identity") return await blob.text();
+  if (encoding !== "gzip") throw new Error(`unsupported encoding: ${encoding}`);
+  if (!("DecompressionStream" in window)) throw new Error("DecompressionStream unavailable for gzip cache");
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return await new Response(stream).text();
+}
+
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+
+function githubApiBaseFromRawBase(rawBase) {
+  // Default and primary supported case:
+  // https://raw.githubusercontent.com/torvalds/linux
+  const m = rawBase.match(/^https:\/\/raw\.githubusercontent\.com\/([^\/]+)\/([^\/]+)\/?$/);
+  if (m) return `https://api.github.com/repos/${m[1]}/${m[2]}`;
+
+  // Fallback for this app's default repo if the user changes raw URL shape.
+  return "https://api.github.com/repos/torvalds/linux";
+}
+
+
+function githubRepoFromRawBase(rawBase) {
+  const m = rawBase.match(/^https:\/\/raw\.githubusercontent\.com\/([^\/]+)\/([^\/]+)\/?$/);
+  if (m) return { owner: m[1], repo: m[2] };
+  return { owner: "torvalds", repo: "linux" };
+}
+
+function isStandardKernelReleaseTag(tag) {
+  // Mainline release tags:
+  //   old scheme:    v2.6.12, v2.6.32, v2.6.39
+  //   modern scheme: v3.0, v4.20, v6.10, v7.0
+  // Excludes -rc tags and post-v3 stable patch tags such as v6.6.12.
+  return /^v2\.6\.\d+$/.test(tag) || /^v(?:[3-9]|[1-9]\d+)\.\d+$/.test(tag);
+}
+
+async function fetchGithubTagsPage(owner, repo, page) {
+  const url = `https://api.github.com/repos/${owner}/${repo}/tags?per_page=100&page=${page}`;
+  const r = await fetch(url, {
+    headers: { "Accept": "application/vnd.github+json" },
+    cache: "no-store"
+  });
+  if (!r.ok) throw new Error(`GitHub tags API ${r.status}`);
+  return await r.json();
+}
+
+async function discoverReleaseTags() {
+  await ensureDbReady();
+
+  const rawBase = els.baseUrl.value.trim().replace(/\/$/, "");
+  const { owner, repo } = githubRepoFromRawBase(rawBase);
+  const found = [];
+  const seen = new Set();
+
+  // GitHub tags API is paged newest-first. Linux's tag count is large, but
+  // standard release tags are sparse among patch/rc tags, so use a generous browser cap.
+  for (let page = 1; page <= 80; page++) {
+    els.cacheState.textContent = `tags p${page}`;
+    const rows = await fetchGithubTagsPage(owner, repo, page);
+    if (!rows.length) break;
+
+    for (const row of rows) {
+      const tag = row?.name || "";
+      if (isStandardKernelReleaseTag(tag) && !seen.has(tag)) {
+        seen.add(tag);
+        found.push(tag);
+      }
+    }
+
+    // If we have reached old enough history and found v2.6.12, enough for this app's x86-64 era.
+    if (seen.has("v2.6.12")) break;
+  }
+
+  found.sort(versionCompare);
+
+  if (!found.length) {
+    log("TAGDISC\tFAIL\tno standard vX.Y tags found");
+    return [];
+  }
+
+  els.tagList.value = found.join("\n");
+  normalizeTagTextarea();
+  log(`TAGDISC\tOK\t${found.length}\t${found[0]}→${found[found.length - 1]}`);
+  els.cacheState.textContent = "idle";
+  return found;
+}
+
+async function getTagDate(tag, force = false) {
+  const cached = await idbGet(state.db, "tag_dates", tag);
+  if (cached && !force && cached.date) return cached.date;
+
+  const rawBase = els.baseUrl.value.trim().replace(/\/$/, "");
+  const { owner, repo } = githubRepoFromRawBase(rawBase);
+  const apiBase = `https://api.github.com/repos/${owner}/${repo}`;
+
+  async function getJson(url) {
+    const r = await fetch(url, {
+      headers: { "Accept": "application/vnd.github+json" },
+      cache: "no-store"
+    });
+    if (!r.ok) throw new Error(`${r.status} ${url}`);
+    return await r.json();
+  }
+
+  function dateFromCommitObject(obj) {
+    return (
+      obj?.commit?.committer?.date ||
+      obj?.commit?.author?.date ||
+      obj?.committer?.date ||
+      obj?.author?.date ||
+      ""
+    ).slice(0, 10);
+  }
+
+  function dateFromTagObject(obj) {
+    return (
+      obj?.tagger?.date ||
+      obj?.commit?.committer?.date ||
+      obj?.commit?.author?.date ||
+      ""
+    ).slice(0, 10);
+  }
+
+  const tried = [];
+
+  try {
+    // Usually works for tags, but is not the only reliable path for all tags.
+    const url = `${apiBase}/commits/${encodeURIComponent(tag)}`;
+    tried.push(url);
+    const data = await getJson(url);
+    const date = dateFromCommitObject(data);
+
+    if (date) {
+      await idbPut(state.db, "tag_dates", {
+        tag,
+        date,
+        url,
+        method: "commits-ref",
+        fetched_at: nowIso()
+      });
+      return date;
+    }
+  } catch (e) {
+    tried.push(`commits-error:${e.message || e}`);
+  }
+
+  try {
+    // More canonical for tags. Handles lightweight and annotated tags.
+    const refUrl = `${apiBase}/git/ref/tags/${encodeURIComponent(tag)}`;
+    tried.push(refUrl);
+    const ref = await getJson(refUrl);
+    const obj = ref?.object || {};
+
+    if (obj.type === "commit" && obj.url) {
+      tried.push(obj.url);
+      const commit = await getJson(obj.url);
+      const date = dateFromCommitObject(commit);
+
+      if (date) {
+        await idbPut(state.db, "tag_dates", {
+          tag,
+          date,
+          url: obj.url,
+          method: "git-ref-commit",
+          object_type: obj.type,
+          object_sha: obj.sha || "",
+          fetched_at: nowIso()
+        });
+        return date;
+      }
+    }
+
+    if (obj.type === "tag" && obj.url) {
+      tried.push(obj.url);
+      const tagObj = await getJson(obj.url);
+      let date = dateFromTagObject(tagObj);
+
+      // Annotated tag object may point onward to a commit. Prefer tagger.date if present;
+      // otherwise peel to the commit date.
+      if (!date && tagObj?.object?.url) {
+        tried.push(tagObj.object.url);
+        const peeled = await getJson(tagObj.object.url);
+        date = dateFromCommitObject(peeled);
+      }
+
+      if (date) {
+        await idbPut(state.db, "tag_dates", {
+          tag,
+          date,
+          url: obj.url,
+          method: "git-ref-tag",
+          object_type: obj.type,
+          object_sha: obj.sha || "",
+          fetched_at: nowIso()
+        });
+        return date;
+      }
+    }
+  } catch (e) {
+    tried.push(`git-ref-error:${e.message || e}`);
+  }
+
+  // Do not poison future lookups with a permanent blank. Store diagnostics only.
+  await idbPut(state.db, "tag_dates", {
+    tag,
+    date: "",
+    url: `${apiBase}/git/ref/tags/${encodeURIComponent(tag)}`,
+    method: "failed",
+    fetched_at: nowIso(),
+    error: true,
+    tried: tried.slice(-6)
+  });
+
+  return "";
+}
+
+async function ensureTagDates(tags, force = false) {
+  let ok = 0;
+  let missing = 0;
+
+  for (const tag of tags) {
+    const d = await getTagDate(tag, force);
+    if (d) ok += 1;
+    else missing += 1;
+  }
+
+  if (force || missing) {
+    log(`DATES\t${ok} ok\t${missing} missing`);
+  }
+}
+
+async function fetchTextUrl(url) {
+  const r = await fetch(url, { cache: "force-cache" });
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  return await r.text();
+}
+
+async function fetchFirstExistingCached(tag, force = false) {
+  const base = els.baseUrl.value.trim().replace(/\/$/, "");
+  const paths = linesFromTextArea(els.candidatePaths);
+  let misses = 0;
+
+  for (const path of paths) {
+    const key = `${tag}|${path}`;
+    const cached = await idbGet(state.db, "raw_files", key);
+
+    if (cached && !force) {
+      const text = await gunzipToText(cached.body_gz, cached.encoding);
+      return {
+        tag,
+        path,
+        url: cached.url,
+        text,
+        sha256: cached.sha256,
+        from_cache: true,
+        misses
+      };
+    }
+
+    const url = `${base}/${tag}/${path}`;
+
+    try {
+      const text = await fetchTextUrl(url);
+      const sha256 = await sha256Hex(text);
+      const compressed = await gzipText(text);
+
+      await idbPut(state.db, "raw_files", {
+        key, tag, path, url,
+        fetched_at: nowIso(),
+        sha256,
+        encoding: compressed.encoding,
+        bytes_raw: new Blob([text]).size,
+        bytes_stored: compressed.blob.size,
+        body_gz: compressed.blob
+      });
+
+      return {
+        tag,
+        path,
+        url,
+        text,
+        sha256,
+        from_cache: false,
+        misses
+      };
+    } catch {
+      misses += 1;
+    }
+  }
+
+  return { tag, failed: true, misses };
+}
+
+function parseSyscallFile({ tag, path, text, sha256 }) {
+  const rows = [];
+
+  if (path.endsWith(".tbl")) {
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+
+      const parts = trimmed.split(/\s+/);
+      const [number, abi, name, entrypoint] = parts;
+
+      if (/^\d+$/.test(number) && (abi === "common" || abi === "64") && name) {
+        rows.push({
+          number: Number(number),
+          abi,
+          name,
+          entrypoint: entrypoint || "unknown",
+          source_file: path
+        });
+      }
+    }
+  } else {
+    // Older unistd_64.h variants are not always clean line-oriented from every raw source.
+    // Scan globally so files with unusual formatting still parse.
+    const defineRe = /#define\s+__NR_([A-Za-z0-9_]+)\s+(?:\(?\s*__NR_SYSCALL_BASE\s*\+\s*)?([0-9]+)\)?/g;
+
+    for (const m of text.matchAll(defineRe)) {
+      const name = m[1];
+      if (/^(syscall_max|NR_syscalls|syscalls|unused|reserved)$/i.test(name)) continue;
+
+      rows.push({
+        number: Number(m[2]),
+        abi: "64",
+        name,
+        entrypoint: "unknown",
+        source_file: path
+      });
+    }
+  }
+
+  const unique = new Map();
+  for (const row of rows) {
+    if (!unique.has(row.name)) unique.set(row.name, row);
+  }
+
+  return {
+    tag,
+    source_path: path,
+    sha256,
+    parsed_at: nowIso(),
+    syscall_count: unique.size,
+    syscalls: [...unique.values()].sort((a, b) => a.number - b.number)
+  };
+}
+
+async function getParsedVersion(tag, force = false) {
+  const date = await getTagDate(tag, false).catch(() => "");
+  const dateText = date || "----";
+  const cached = await idbGet(state.db, "parsed_versions", tag);
+
+  if (cached && !force && cached.syscall_count > 0) {
+    if (els.verifySha.checked) {
+      const rawKey = `${tag}|${cached.source_path}`;
+      const raw = await idbGet(state.db, "raw_files", rawKey);
+      if (raw) {
+        const text = await gunzipToText(raw.body_gz, raw.encoding);
+        const hash = await sha256Hex(text);
+        if (hash === cached.sha256) {
+          log(`${tag}\t${dateText}\t${cached.syscall_count}\tCACHE`);
+          return cached;
+        }
+        log(`${tag}\t${dateText}\tREFRESH\thash-mismatch`);
+      }
+    } else {
+      log(`${tag}\t${dateText}\t${cached.syscall_count}\tCACHE`);
+      return cached;
+    }
+  }
+
+  const fetched = await fetchFirstExistingCached(tag, force);
+  if (!fetched || fetched.failed) {
+    log(`${tag}\t${dateText}\tFAIL\tmisses=${fetched?.misses ?? "?"}`);
+    return null;
+  }
+
+  const parsed = parseSyscallFile(fetched);
+  await idbPut(state.db, "parsed_versions", parsed);
+
+  const mode = fetched.from_cache ? "CACHE" : "FETCH";
+  log(`${tag}\t${dateText}\t${parsed.syscall_count}\t${mode}`);
+
+  return parsed;
+}
+
+function guessSubsystem(name) {
+  if (/^io_uring/.test(name)) return "io_uring";
+  if (/^(bpf|bpf_)/.test(name)) return "bpf";
+  if (/^(pidfd)/.test(name)) return "process,pidfd";
+  if (/^(clone|fork|vfork|execve|execveat|exit|exit_group|wait|set_tid_address)/.test(name)) return "process";
+  if (/^(open|close|read|write|pread|pwrite|lseek|stat|fstat|lstat|newfstatat|statx|access|faccessat|rename|unlink|mkdir|rmdir|link|symlink|readlink|chmod|fchmod|chown|fchown|truncate|ftruncate|getdents|copy_file_range|splice|tee|vmsplice)/.test(name)) return "fs,vfs";
+  if (/^(mount|umount|fsopen|fsconfig|fsmount|fspick|move_mount|open_tree|mount_setattr|listmount|statmount)/.test(name)) return "fs,mount";
+  if (/^(socket|bind|connect|listen|accept|send|recv|getsock|setsock|shutdown)/.test(name)) return "networking";
+  if (/^(mmap|munmap|mremap|mprotect|brk|madvise|mbind|migrate_pages|move_pages|mlock|munlock|process_madvise|process_mrelease)/.test(name)) return "memory,mm";
+  if (/^futex/.test(name)) return "locking,futex";
+  if (/^(sched_|setpriority|getpriority|nice)/.test(name)) return "scheduler";
+  if (/^(clock|timer|nanosleep|gettimeofday|settimeofday|adjtimex)/.test(name)) return "time";
+  if (/^(keyctl|add_key|request_key)/.test(name)) return "keys,security";
+  if (/^(landlock|lsm_|seccomp)/.test(name)) return "security,lsm";
+  if (/^(kexec|reboot|syslog)/.test(name)) return "kernel_admin";
+  if (name === "perf_event_open") return "perf,tracing";
+  if (/^(fanotify|inotify)/.test(name)) return "fs,notification";
+  if (/^(prctl|arch_prctl)/.test(name)) return "process,arch";
+  if (name === "getrandom") return "random";
+  if (name === "userfaultfd") return "memory,userfaultfd";
+  if (/^memfd/.test(name)) return "memory,fs";
+  if (name === "cachestat") return "fs,cache";
+  return "unknown";
+}
+
+function guessArgs(name) {
+  const map = {
+    read: "unsigned int fd; char __user *buf; size_t count",
+    write: "unsigned int fd; const char __user *buf; size_t count",
+    open: "const char __user *filename; int flags; umode_t mode",
+    openat: "int dfd; const char __user *filename; int flags; umode_t mode",
+    openat2: "int dfd; const char __user *filename; struct open_how __user *how; size_t size",
+    close: "unsigned int fd",
+    statx: "int dfd; const char __user *filename; unsigned flags; unsigned mask; struct statx __user *buffer",
+    clone3: "struct clone_args __user *uargs; size_t size",
+    bpf: "int cmd; union bpf_attr __user *attr; unsigned int size",
+    io_uring_setup: "u32 entries; struct io_uring_params __user *params",
+    io_uring_enter: "unsigned int fd; u32 to_submit; u32 min_complete; u32 flags; const void __user *argp; size_t argsz",
+    io_uring_register: "unsigned int fd; unsigned int opcode; void __user *arg; unsigned int nr_args",
+    pidfd_open: "pid_t pid; unsigned int flags",
+    pidfd_send_signal: "int pidfd; int sig; siginfo_t __user *info; unsigned int flags",
+    pidfd_getfd: "int pidfd; int fd; unsigned int flags"
+  };
+  return map[name] || "unknown";
+}
+
+
+
+const SYSCALL_SUMMARIES = {
+  read: "Read bytes from a file descriptor into a user buffer.",
+  write: "Write bytes from a user buffer to a file descriptor.",
+  open: "Open a pathname and return a file descriptor.",
+  close: "Close a file descriptor.",
+  stat: "Get file status by pathname.",
+  fstat: "Get file status by file descriptor.",
+  lstat: "Get file status without following a final symlink.",
+  poll: "Wait for events on file descriptors.",
+  lseek: "Reposition a file descriptor offset.",
+  mmap: "Map files or anonymous memory into a process address space.",
+  mprotect: "Change memory protection on pages.",
+  munmap: "Unmap pages from a process address space.",
+  brk: "Change the program break for heap allocation.",
+  rt_sigaction: "Examine or change signal action using real-time signal ABI.",
+  rt_sigprocmask: "Examine or change blocked signal mask.",
+  ioctl: "Device- or file-specific control operation.",
+  pread64: "Read from a file descriptor at an explicit offset.",
+  pwrite64: "Write to a file descriptor at an explicit offset.",
+  readv: "Read into multiple buffers.",
+  writev: "Write from multiple buffers.",
+  access: "Check real-user access permissions for a pathname.",
+  pipe: "Create a unidirectional pipe.",
+  select: "Wait for readiness on sets of file descriptors.",
+  sched_yield: "Yield the processor voluntarily.",
+  mremap: "Resize or move a memory mapping.",
+  msync: "Synchronize mapped file contents.",
+  mincore: "Report whether pages are resident in memory.",
+  madvise: "Advise the kernel about expected memory usage.",
+  shmget: "Allocate or locate a System V shared memory segment.",
+  shmat: "Attach a System V shared memory segment.",
+  shmctl: "Control a System V shared memory segment.",
+  dup: "Duplicate a file descriptor.",
+  dup2: "Duplicate a file descriptor to a specified descriptor number.",
+  pause: "Sleep until a signal is delivered.",
+  nanosleep: "Sleep with nanosecond resolution.",
+  getitimer: "Get interval timer value.",
+  alarm: "Set a one-shot alarm signal.",
+  setitimer: "Set interval timer value.",
+  getpid: "Get process ID.",
+  sendfile: "Copy data between file descriptors in kernel space.",
+  socket: "Create an endpoint for network communication.",
+  connect: "Initiate a connection on a socket.",
+  accept: "Accept a connection on a socket.",
+  sendto: "Send a message on a socket.",
+  recvfrom: "Receive a message from a socket.",
+  sendmsg: "Send a message using a message header structure.",
+  recvmsg: "Receive a message using a message header structure.",
+  shutdown: "Shut down part of a full-duplex socket connection.",
+  bind: "Bind a socket to an address.",
+  listen: "Listen for connections on a socket.",
+  getsockname: "Get the local address of a socket.",
+  getpeername: "Get the peer address of a socket.",
+  socketpair: "Create a pair of connected sockets.",
+  setsockopt: "Set socket options.",
+  getsockopt: "Get socket options.",
+  clone: "Create a process or thread with fine-grained sharing flags.",
+  fork: "Create a child process.",
+  vfork: "Create a child process while suspending the parent until exec/exit.",
+  execve: "Execute a program image.",
+  exit: "Terminate the calling thread.",
+  wait4: "Wait for process state changes.",
+  kill: "Send a signal to a process or process group.",
+  uname: "Get system identification information.",
+  fcntl: "Manipulate file descriptor flags, locks, and related state.",
+  flock: "Apply or remove an advisory file lock.",
+  fsync: "Synchronize a file's in-core state to storage.",
+  fdatasync: "Synchronize file data to storage with less metadata.",
+  truncate: "Truncate a file to a specified length.",
+  ftruncate: "Truncate an open file to a specified length.",
+  getdents: "Read directory entries.",
+  getcwd: "Get current working directory.",
+  chdir: "Change current working directory.",
+  fchdir: "Change current working directory by file descriptor.",
+  rename: "Rename a filesystem object.",
+  mkdir: "Create a directory.",
+  rmdir: "Remove a directory.",
+  creat: "Create or open a file.",
+  link: "Create a hard link.",
+  unlink: "Remove a directory entry.",
+  symlink: "Create a symbolic link.",
+  readlink: "Read the target of a symbolic link.",
+  chmod: "Change file mode bits.",
+  fchmod: "Change file mode bits by file descriptor.",
+  chown: "Change file ownership by pathname.",
+  fchown: "Change file ownership by file descriptor.",
+  umask: "Set file mode creation mask.",
+  gettimeofday: "Get wall-clock time.",
+  getrlimit: "Get resource limits.",
+  getrusage: "Get resource usage.",
+  sysinfo: "Get system statistics.",
+  times: "Get process times.",
+  ptrace: "Trace or control another process.",
+  getuid: "Get real user ID.",
+  syslog: "Read or control kernel log buffer.",
+  getgid: "Get real group ID.",
+  setuid: "Set user ID.",
+  setgid: "Set group ID.",
+  geteuid: "Get effective user ID.",
+  getegid: "Get effective group ID.",
+  setpgid: "Set process group ID.",
+  getppid: "Get parent process ID.",
+  getpgrp: "Get process group ID.",
+  setsid: "Create a session and set process group ID.",
+  capget: "Get thread capabilities.",
+  capset: "Set thread capabilities.",
+  rt_sigpending: "Examine pending signals.",
+  rt_sigtimedwait: "Synchronously wait for queued signals.",
+  rt_sigqueueinfo: "Queue a signal and siginfo to a process.",
+  rt_sigsuspend: "Replace signal mask and suspend.",
+  sigaltstack: "Set or get alternate signal stack.",
+  utime: "Change file access and modification times.",
+  mknod: "Create a filesystem node.",
+  personality: "Set process execution domain/personality flags.",
+  ustat: "Get filesystem statistics.",
+  statfs: "Get filesystem statistics by path.",
+  fstatfs: "Get filesystem statistics by file descriptor.",
+  getpriority: "Get process scheduling priority.",
+  setpriority: "Set process scheduling priority.",
+  sched_setparam: "Set scheduling parameters.",
+  sched_getparam: "Get scheduling parameters.",
+  sched_setscheduler: "Set scheduling policy and parameters.",
+  sched_getscheduler: "Get scheduling policy.",
+  sched_get_priority_max: "Get maximum priority for a scheduling policy.",
+  sched_get_priority_min: "Get minimum priority for a scheduling policy.",
+  sched_rr_get_interval: "Get round-robin scheduling interval.",
+  mlock: "Lock memory pages into RAM.",
+  munlock: "Unlock memory pages.",
+  mlockall: "Lock all current and future mappings.",
+  munlockall: "Unlock all mappings.",
+  vhangup: "Virtually hang up a terminal.",
+  pivot_root: "Change root filesystem mount.",
+  prctl: "Operate on process or thread attributes.",
+  arch_prctl: "Set or get architecture-specific thread state.",
+  adjtimex: "Tune kernel clock parameters.",
+  setrlimit: "Set resource limits.",
+  chroot: "Change apparent root directory.",
+  sync: "Commit filesystem caches to disk.",
+  acct: "Enable or disable process accounting.",
+  settimeofday: "Set wall-clock time.",
+  mount: "Mount a filesystem.",
+  umount2: "Unmount a filesystem.",
+  swapon: "Enable swap area.",
+  swapoff: "Disable swap area.",
+  reboot: "Reboot or control system power state.",
+  sethostname: "Set system hostname.",
+  setdomainname: "Set NIS domain name.",
+  iopl: "Change I/O privilege level.",
+  ioperm: "Set port I/O permissions.",
+  init_module: "Load a kernel module.",
+  delete_module: "Unload a kernel module.",
+  quotactl: "Manipulate disk quotas.",
+  gettid: "Get thread ID.",
+  readahead: "Initiate file readahead into page cache.",
+  setxattr: "Set an extended attribute.",
+  lsetxattr: "Set an extended attribute without following symlink.",
+  fsetxattr: "Set an extended attribute by file descriptor.",
+  getxattr: "Get an extended attribute.",
+  lgetxattr: "Get an extended attribute without following symlink.",
+  fgetxattr: "Get an extended attribute by file descriptor.",
+  listxattr: "List extended attribute names.",
+  llistxattr: "List extended attributes without following symlink.",
+  flistxattr: "List extended attributes by file descriptor.",
+  removexattr: "Remove an extended attribute.",
+  lremovexattr: "Remove an extended attribute without following symlink.",
+  fremovexattr: "Remove an extended attribute by file descriptor.",
+  tkill: "Send a signal to a specific thread.",
+  time: "Get time in seconds since the Epoch.",
+  futex: "Fast userspace locking wait/wake primitive.",
+  sched_setaffinity: "Set CPU affinity mask.",
+  sched_getaffinity: "Get CPU affinity mask.",
+  io_setup: "Create an asynchronous I/O context.",
+  io_destroy: "Destroy an asynchronous I/O context.",
+  io_getevents: "Read asynchronous I/O completion events.",
+  io_submit: "Submit asynchronous I/O requests.",
+  io_cancel: "Cancel an asynchronous I/O request.",
+  epoll_create: "Create an epoll instance.",
+  getdents64: "Read directory entries using 64-bit dirent ABI.",
+  set_tid_address: "Set clear-child-tid address for futex wake on thread exit.",
+  restart_syscall: "Restart an interrupted syscall.",
+  semget: "Get a System V semaphore set.",
+  semop: "Perform operations on System V semaphores.",
+  semctl: "Control System V semaphores.",
+  mq_open: "Open a POSIX message queue.",
+  mq_unlink: "Remove a POSIX message queue name.",
+  mq_timedsend: "Send a message to a POSIX message queue.",
+  mq_timedreceive: "Receive a message from a POSIX message queue.",
+  mq_notify: "Register for POSIX message queue notification.",
+  mq_getsetattr: "Get or set POSIX message queue attributes.",
+  kexec_load: "Load a new kernel for later kexec.",
+  waitid: "Wait for process state changes with siginfo.",
+  add_key: "Add a key to the kernel keyring facility.",
+  request_key: "Request a key from the kernel keyring facility.",
+  keyctl: "Control kernel keyring objects.",
+  ioprio_set: "Set I/O scheduling priority.",
+  ioprio_get: "Get I/O scheduling priority.",
+  inotify_init: "Create an inotify instance.",
+  inotify_add_watch: "Add an inotify watch.",
+  inotify_rm_watch: "Remove an inotify watch.",
+  openat: "Open a path relative to a directory file descriptor.",
+  mkdirat: "Create a directory relative to a directory file descriptor.",
+  mknodat: "Create a filesystem node relative to a directory file descriptor.",
+  fchownat: "Change ownership relative to a directory file descriptor.",
+  futimesat: "Change timestamps relative to a directory file descriptor.",
+  newfstatat: "Get file status relative to a directory file descriptor.",
+  unlinkat: "Remove a filesystem entry relative to a directory file descriptor.",
+  renameat: "Rename relative to directory file descriptors.",
+  linkat: "Create a hard link relative to directory file descriptors.",
+  symlinkat: "Create a symbolic link relative to a directory file descriptor.",
+  readlinkat: "Read a symlink relative to a directory file descriptor.",
+  fchmodat: "Change mode relative to a directory file descriptor.",
+  faccessat: "Check permissions relative to a directory file descriptor.",
+  pselect6: "Wait for fd readiness with signal mask.",
+  ppoll: "Poll file descriptors with signal mask.",
+  unshare: "Disassociate process execution context parts.",
+  set_robust_list: "Set robust futex list head.",
+  get_robust_list: "Get robust futex list head.",
+  splice: "Move data between file descriptors via pipe buffers.",
+  tee: "Duplicate pipe buffer data.",
+  sync_file_range: "Sync a byte range of a file.",
+  vmsplice: "Splice user pages into a pipe.",
+  move_pages: "Move individual memory pages between NUMA nodes.",
+  utimensat: "Change file timestamps with nanosecond precision.",
+  epoll_pwait: "Wait for epoll events with signal mask.",
+  signalfd: "Create a file descriptor for signal delivery.",
+  timerfd_create: "Create a file descriptor backed by a timer.",
+  eventfd: "Create an event notification file descriptor.",
+  fallocate: "Preallocate or deallocate file space.",
+  timerfd_settime: "Arm or disarm a timerfd timer.",
+  timerfd_gettime: "Get timerfd timer state.",
+  accept4: "Accept a socket connection with flags.",
+  signalfd4: "Create signalfd with flags.",
+  eventfd2: "Create eventfd with flags.",
+  epoll_create1: "Create epoll instance with flags.",
+  dup3: "Duplicate a file descriptor with flags.",
+  pipe2: "Create a pipe with flags.",
+  inotify_init1: "Create inotify instance with flags.",
+  preadv: "Read into multiple buffers at an offset.",
+  pwritev: "Write from multiple buffers at an offset.",
+  rt_tgsigqueueinfo: "Queue a signal and siginfo to a specific thread.",
+  perf_event_open: "Open a performance monitoring event.",
+  recvmmsg: "Receive multiple socket messages.",
+  fanotify_init: "Create a fanotify notification group.",
+  fanotify_mark: "Add, remove, or modify fanotify marks.",
+  prlimit64: "Get or set resource limits of a process.",
+  name_to_handle_at: "Get a persistent file handle for a path.",
+  open_by_handle_at: "Open a file by handle.",
+  clock_adjtime: "Adjust a specific clock.",
+  syncfs: "Sync filesystem containing a file descriptor.",
+  sendmmsg: "Send multiple socket messages.",
+  setns: "Reassociate thread with a namespace.",
+  getcpu: "Get current CPU and NUMA node.",
+  process_vm_readv: "Read memory from another process.",
+  process_vm_writev: "Write memory into another process.",
+  kcmp: "Compare kernel resources between processes.",
+  finit_module: "Load a kernel module from a file descriptor.",
+  sched_setattr: "Set extended scheduling attributes.",
+  sched_getattr: "Get extended scheduling attributes.",
+  renameat2: "Rename with extended flags.",
+  seccomp: "Operate on secure computing mode/filtering.",
+  getrandom: "Get random bytes from the kernel RNG.",
+  memfd_create: "Create an anonymous file backed by RAM.",
+  kexec_file_load: "Load a kernel for kexec from file descriptors.",
+  bpf: "Perform extended Berkeley Packet Filter operations.",
+  execveat: "Execute a program relative to a directory file descriptor.",
+  userfaultfd: "Create a userfaultfd for handling page faults in user space.",
+  membarrier: "Issue memory barriers across threads.",
+  mlock2: "Lock memory with flags.",
+  copy_file_range: "Copy a byte range between files in kernel space.",
+  preadv2: "Read vectored I/O with flags.",
+  pwritev2: "Write vectored I/O with flags.",
+  pkey_mprotect: "Change memory protection and protection key.",
+  pkey_alloc: "Allocate a memory protection key.",
+  pkey_free: "Free a memory protection key.",
+  statx: "Get extended file status information.",
+  io_pgetevents: "Read AIO events with signal mask.",
+  rseq: "Register restartable sequences for per-CPU user-space operations.",
+  pidfd_send_signal: "Send a signal via a pidfd.",
+  io_uring_setup: "Set up an io_uring instance.",
+  io_uring_enter: "Submit and/or wait for io_uring operations.",
+  io_uring_register: "Register files, buffers, or restrictions with io_uring.",
+  open_tree: "Open a mount tree file descriptor.",
+  move_mount: "Move a mount.",
+  fsopen: "Begin filesystem configuration.",
+  fsconfig: "Configure a filesystem context.",
+  fsmount: "Create a mount from a filesystem context.",
+  fspick: "Pick an existing mount into a filesystem context.",
+  pidfd_open: "Open a pidfd for a process.",
+  clone3: "Create a process/thread using struct clone_args.",
+  close_range: "Close a range of file descriptors.",
+  openat2: "Open a path with extended resolution and open flags.",
+  pidfd_getfd: "Duplicate a file descriptor from another process via pidfd.",
+  faccessat2: "Check permissions relative to a directory fd with flags.",
+  process_madvise: "Give memory advice for another process.",
+  epoll_pwait2: "Wait for epoll events with nanosecond timeout.",
+  mount_setattr: "Change mount attributes.",
+  quotactl_fd: "Manipulate quotas using a file descriptor.",
+  landlock_create_ruleset: "Create a Landlock ruleset.",
+  landlock_add_rule: "Add a rule to a Landlock ruleset.",
+  landlock_restrict_self: "Restrict the calling thread with Landlock.",
+  memfd_secret: "Create a secret memory file descriptor.",
+  process_mrelease: "Release memory of a dying process.",
+  futex_waitv: "Wait on multiple futexes.",
+  set_mempolicy_home_node: "Set preferred home node for a NUMA memory policy.",
+  cachestat: "Query page-cache statistics for a file range.",
+  fchmodat2: "Change mode relative to directory fd with flags.",
+  map_shadow_stack: "Create a shadow stack mapping.",
+  futex_wake: "Wake waiters on a futex.",
+  futex_wait: "Wait on a futex.",
+  futex_requeue: "Requeue futex waiters.",
+  statmount: "Return information about a mount.",
+  listmount: "List mounts beneath a mount.",
+  lsm_get_self_attr: "Get current task LSM attributes.",
+  lsm_set_self_attr: "Set current task LSM attributes.",
+  lsm_list_modules: "List active Linux Security Modules."
+};
+
+function syscallSummary(itemOrName) {
+  const name = typeof itemOrName === "string" ? itemOrName : itemOrName?.name;
+  if (!name) return "No summary available.";
+
+  if (SYSCALL_SUMMARIES[name]) return SYSCALL_SUMMARIES[name];
+
+  if (name.endsWith("at")) return "Path-based operation relative to a directory file descriptor.";
+  if (name.startsWith("io_uring")) return "io_uring asynchronous I/O interface operation.";
+  if (name.startsWith("pidfd")) return "Process file-descriptor operation.";
+  if (name.startsWith("landlock")) return "Landlock unprivileged sandboxing operation.";
+  if (name.startsWith("futex")) return "Futex wait/wake or synchronization operation.";
+  if (name.startsWith("sched_")) return "Scheduler policy, priority, or affinity operation.";
+  if (name.startsWith("timerfd")) return "Timer file-descriptor operation.";
+  if (name.startsWith("epoll")) return "Scalable file-descriptor event notification operation.";
+  if (name.startsWith("inotify")) return "Filesystem notification operation.";
+  if (name.startsWith("fanotify")) return "Filesystem access notification operation.";
+  if (name.startsWith("mq_")) return "POSIX message queue operation.";
+  if (name.startsWith("sem")) return "System V semaphore operation.";
+  if (name.startsWith("shm")) return "System V shared memory operation.";
+  if (name.startsWith("msg")) return "System V message queue operation.";
+  if (name.includes("xattr")) return "Extended attribute operation.";
+  if (name.includes("mount") || name.startsWith("fs")) return "Filesystem mount/configuration operation.";
+  if (name.includes("socket") || name.startsWith("send") || name.startsWith("recv")) return "Socket/networking operation.";
+
+  return "No local summary yet. Tooltip still shows syscall number, ABI, and guessed subsystem.";
+}
+
+function syscallSummarySource(name) {
+  if (!name) return "none";
+  if (SYSCALL_SUMMARIES[name]) return "local-map";
+  if (
+    name.endsWith("at") ||
+    name.startsWith("io_uring") ||
+    name.startsWith("pidfd") ||
+    name.startsWith("landlock") ||
+    name.startsWith("futex") ||
+    name.startsWith("sched_") ||
+    name.startsWith("timerfd") ||
+    name.startsWith("epoll") ||
+    name.startsWith("inotify") ||
+    name.startsWith("fanotify") ||
+    name.startsWith("mq_") ||
+    name.startsWith("sem") ||
+    name.startsWith("shm") ||
+    name.startsWith("msg") ||
+    name.includes("xattr") ||
+    name.includes("mount") ||
+    name.startsWith("fs") ||
+    name.includes("socket") ||
+    name.startsWith("send") ||
+    name.startsWith("recv")
+  ) return "name-pattern";
+
+  return "none";
+}
+
+function summarySourceClass(source) {
+  if (source === "local-map") return "strong";
+  if (source === "name-pattern") return "weak";
+  return "none";
+}
+
+function firstSeenMeta(name) {
+  if (!name) return null;
+  return state.firstSeenByName?.get(name) || null;
+}
+
+function tooltipText(item) {
+  const name = item?.name || "";
+  const summary = syscallSummary(item);
+  const nr = Number.isFinite(item?.number) && item.number < Number.MAX_SAFE_INTEGER ? `nr ${item.number}` : "nr ?";
+  const abi = item?.abi ? `ABI ${item.abi}` : "ABI ?";
+  const subsystem = guessSubsystem(name);
+  const args = guessArgs(name);
+  const source = syscallSummarySource(name);
+  const first = firstSeenMeta(name);
+  return { name, summary, nr, abi, subsystem, args, source, first };
+}
+
+function showSyscallTooltip(ev, item) {
+  if (!els.syscallTooltip) return;
+  const t = tooltipText(item);
+  els.syscallTooltip.innerHTML = `
+    <div class="tooltip-title">${escapeHtml(t.name)}</div>
+    <div>${escapeHtml(t.summary)}</div>
+    <div class="tooltip-meta">${escapeHtml(t.nr)} · ${escapeHtml(t.abi)} · ${escapeHtml(t.subsystem)} · summary:${escapeHtml(t.source)}</div>
+    <div class="tooltip-meta tooltip-first-seen">${escapeHtml(t.first?.version_first_seen || "unknown")} ${escapeHtml(t.first?.date_first_seen || "")}</div>
+    ${t.args && t.args !== "unknown" ? `<div class="tooltip-meta">${escapeHtml(t.args)}</div>` : ""}
+  `;
+  moveSyscallTooltip(ev);
+  els.syscallTooltip.classList.add("visible");
+}
+
+function moveSyscallTooltip(ev) {
+  if (!els.syscallTooltip) return;
+  const pad = 14;
+  const rect = els.syscallTooltip.getBoundingClientRect();
+  let x = ev.clientX + pad;
+  let y = ev.clientY + pad;
+  if (x + rect.width > window.innerWidth - 8) x = ev.clientX - rect.width - pad;
+  if (y + rect.height > window.innerHeight - 8) y = ev.clientY - rect.height - pad;
+  els.syscallTooltip.style.left = `${Math.max(8, x)}px`;
+  els.syscallTooltip.style.top = `${Math.max(8, y)}px`;
+}
+
+function hideSyscallTooltip() {
+  if (els.syscallTooltip) els.syscallTooltip.classList.remove("visible");
+}
+
+function attachSyscallTooltips(root = document) {
+  for (const el of root.querySelectorAll("[data-syscall]")) {
+    const item = {
+      name: el.dataset.syscall,
+      number: Number(el.dataset.nr || Number.MAX_SAFE_INTEGER),
+      abi: el.dataset.abi || ""
+    };
+    el.addEventListener("mouseenter", ev => showSyscallTooltip(ev, item));
+    el.addEventListener("mousemove", moveSyscallTooltip);
+    el.addEventListener("mouseleave", hideSyscallTooltip);
+  }
+}
+
+
+function syscallsForNames(version, names) {
+  const byName = new Map((version?.syscalls || []).map(s => [s.name, s]));
+  return names.map(name => {
+    const s = byName.get(name);
+    return {
+      name,
+      number: s?.number ?? Number.MAX_SAFE_INTEGER,
+      abi: s?.abi || "",
+      entrypoint: s?.entrypoint || "",
+      source_file: s?.source_file || ""
+    };
+  });
+}
+
+function sortSyscallItems(items) {
+  const order = els.syscallOrder?.value || "abi";
+  const arr = [...items];
+
+  if (order === "alpha") {
+    arr.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  } else {
+    arr.sort((a, b) =>
+      (a.number - b.number) ||
+      a.name.localeCompare(b.name, undefined, { numeric: true })
+    );
+  }
+
+  return arr;
+}
+
+function syscallItemsToNames(items) {
+  return sortSyscallItems(items).map(x => x.name);
+}
+
+function selectedOverviewRows() {
+  if (!state.selectedSpan) return state.overview;
+  const [lo, hi] = normalizedSpanIndexes();
+  return state.overview.filter((_, idx) => idx >= lo && idx <= hi);
+}
+
+function normalizedSpanIndexes() {
+  if (!state.selectedSpan) return [0, Math.max(0, state.overview.length - 1)];
+  return [
+    Math.min(state.selectedSpan.start, state.selectedSpan.end),
+    Math.max(state.selectedSpan.start, state.selectedSpan.end)
+  ];
+}
+
+function aggregateSelectedSyscalls() {
+  const rows = selectedOverviewRows();
+  const seen = new Map();
+
+  for (const r of rows) {
+    for (const item of r.new_syscall_items || []) {
+      if (!seen.has(item.name)) seen.set(item.name, item);
+    }
+  }
+
+  return sortSyscallItems([...seen.values()]);
+}
+
+function buildOverview(parsed) {
+  const out = [];
+  const sorted = [...parsed].sort((a, b) => versionCompare(a.tag, b.tag));
+
+  if (!sorted.length) return out;
+
+  const first = sorted[0];
+  const firstNames = first.syscalls.map(s => s.name);
+  const firstItems = syscallsForNames(first, firstNames);
+  out.push({
+    baseline: true,
+    curr_v: first.tag,
+    curr_d: state.tagDates.get(first.tag) || "",
+    curr_ts: dateToTs(state.tagDates.get(first.tag)),
+    prev_v: "baseline",
+    prev_d: "",
+    added: firstItems.length,
+    removed: 0,
+    current: firstItems.length,
+    new_syscall_items: firstItems,
+    new_syscalls: syscallItemsToNames(firstItems),
+    removed_syscalls: []
+  });
+
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1];
+    const curr = sorted[i];
+    const prevNames = new Set(prev.syscalls.map(s => s.name));
+    const currNames = new Set(curr.syscalls.map(s => s.name));
+    const addedNames = [...currNames].filter(x => !prevNames.has(x));
+    const removedList = [...prevNames].filter(x => !currNames.has(x)).sort();
+    const addedItems = syscallsForNames(curr, addedNames);
+
+    out.push({
+      baseline: false,
+      curr_v: curr.tag,
+      curr_d: state.tagDates.get(curr.tag) || "",
+      curr_ts: dateToTs(state.tagDates.get(curr.tag)),
+      prev_v: prev.tag,
+      prev_d: state.tagDates.get(prev.tag) || "",
+      added: addedItems.length,
+      removed: removedList.length,
+      current: currNames.size,
+      new_syscall_items: addedItems,
+      new_syscalls: syscallItemsToNames(addedItems),
+      removed_syscalls: removedList
+    });
+  }
+
+  return out;
+}
+
+function dateToTs(d) {
+  if (!d) return null;
+  const t = Date.parse(d + "T00:00:00Z");
+  return Number.isFinite(t) ? t : null;
+}
+function buildFirstSeen(parsed) {
+  const seen = new Set();
+  const out = [];
+  const sorted = [...parsed].sort((a, b) => versionCompare(a.tag, b.tag));
+
+  for (const version of sorted) {
+    const rows = [...version.syscalls].sort((a, b) => a.number - b.number || a.name.localeCompare(b.name));
+    for (const s of rows) {
+      if (seen.has(s.name)) continue;
+      seen.add(s.name);
+
+      const subsystem = guessSubsystem(s.name);
+      const source = syscallSummarySource(s.name);
+      const summary = syscallSummary(s.name);
+      const args = guessArgs(s.name);
+
+      out.push({
+        syscall_name: s.name,
+        date_first_seen: state.tagDates.get(version.tag) || "",
+        version_first_seen: version.tag,
+        number: s.number,
+        abi: s.abi,
+        entrypoint: s.entrypoint,
+        subsystem_guess: subsystem,
+        summary,
+        summary_source: source,
+        arg_types_guess: args,
+        source_file: s.source_file,
+        needs_review: subsystem === "unknown" || source === "none" || args === "unknown"
+      });
+    }
+  }
+
+  return out;
+}
+
+
+function renderCards() {
+  const latest = state.parsedVersions[state.parsedVersions.length - 1];
+  const baseline = state.overview.find(r => r.baseline);
+  const totalAdded = state.overview.reduce((a, r) => a + (r.baseline ? 0 : r.added), 0);
+  const noOpTransitions = state.overview.filter(r => !r.baseline && r.added === 0 && r.removed === 0).length;
+  const unknownSubsystems = state.firstSeen.filter(r => r.subsystem_guess === "unknown").length;
+  const noSummary = state.firstSeen.filter(r => r.summary_source === "none").length;
+
+  els.cards.innerHTML = [
+    ["Parsed versions", state.parsedVersions.length, latest ? `latest ${latest.tag}` : "none"],
+    ["Latest syscall count", latest ? latest.syscall_count : 0, "x86-64 common + 64 ABI"],
+    ["Transition additions", totalAdded, `${noOpTransitions} no-op transitions dimmed`],
+    ["Needs review", state.unknowns.length, `${unknownSubsystems} unknown subsystem · ${noSummary} no summary`]
+  ].map(([label, value, hint]) => `
+    <div class="card">
+      <div class="label">${escapeHtml(label)}</div>
+      <div class="value">${escapeHtml(value)}</div>
+      <div class="hint">${escapeHtml(hint)}</div>
+    </div>
+  `).join("");
+}
+function renderChart() {
+  const data = state.overview;
+  const transitions = data.filter(r => !r.baseline).length;
+  els.chartCaption.textContent = data.length ? `${transitions} transitions + baseline` : "No data yet";
+
+  if (!data.length) {
+    els.chart.innerHTML = `<span class="muted">Run the collector to populate the timeline.</span>`;
+    renderSelectionPanel();
+    return;
+  }
+
+  normalizeTimelineView();
+
+  const fullStart = 0;
+  const fullEnd = data.length - 1;
+  const view = state.timelineView || { start: fullStart, end: fullEnd };
+  const viewStartIdx = Math.max(fullStart, Math.floor(view.start));
+  const viewEndIdx = Math.min(fullEnd, Math.ceil(view.end));
+  const visible = data.map((row, idx) => ({ row, idx })).filter(x => x.idx >= viewStartIdx && x.idx <= viewEndIdx);
+
+  const w = Math.max(760, els.chart.clientWidth || 900);
+  const h = 300;
+  const pad = { l: 68, r: 30, t: 18, b: 64 };
+  const innerW = w - pad.l - pad.r;
+  const innerH = h - pad.t - pad.b;
+  const maxAdded = Math.max(1, ...visible.map(x => x.row.added), ...data.map(r => r.added));
+  const mode = els.timelineMode?.value || "release";
+
+  const dated = visible.filter(x => x.row.curr_ts);
+  const minTs = Math.min(...dated.map(x => x.row.curr_ts));
+  const maxTs = Math.max(...dated.map(x => x.row.curr_ts));
+  const canUseDate = mode === "date" && dated.length >= 2 && Number.isFinite(minTs) && Number.isFinite(maxTs) && maxTs > minTs;
+
+  const xForIndex = idx => {
+    const item = data[idx];
+    if (!item) return pad.l;
+    if (canUseDate && item.curr_ts) return pad.l + ((item.curr_ts - minTs) / (maxTs - minTs)) * innerW;
+    if (view.end <= view.start) return pad.l + innerW / 2;
+    return pad.l + ((idx - view.start) / (view.end - view.start)) * innerW;
+  };
+
+  const yFor = val => pad.t + innerH - (val / maxAdded) * innerH;
+  const visibleCount = Math.max(1, visible.length);
+  const barW = canUseDate ? Math.max(4, Math.min(14, innerW / visibleCount * .72)) : Math.max(4, Math.min(18, innerW / visibleCount * .62));
+
+  let selectionLayer = "";
+  if (state.selectedSpan) {
+    const [lo, hi] = normalizedSpanIndexes();
+    const visibleLo = Math.max(lo, viewStartIdx);
+    const visibleHi = Math.min(hi, viewEndIdx);
+
+    if (visibleLo <= visibleHi) {
+      const x1 = xForIndex(visibleLo);
+      const x2 = xForIndex(visibleHi);
+      const left = Math.min(x1, x2) - barW;
+      const right = Math.max(x1, x2) + barW;
+      const midY = pad.t + innerH / 2;
+      selectionLayer = `
+        <rect class="selection-band" x="${left}" y="${pad.t}" width="${right - left}" height="${innerH}"></rect>
+        <line class="selection-edge" data-handle="start" x1="${left}" y1="${pad.t}" x2="${left}" y2="${pad.t + innerH}"></line>
+        <line class="selection-edge" data-handle="end" x1="${right}" y1="${pad.t}" x2="${right}" y2="${pad.t + innerH}"></line>
+        <rect class="selection-handle" data-handle="start" x="${left - 5}" y="${midY - 18}" width="10" height="36" rx="3"></rect>
+        <rect class="selection-handle" data-handle="end" x="${right - 5}" y="${midY - 18}" width="10" height="36" rx="3"></rect>
+      `;
+    }
+  }
+
+  const yTicks = [0, Math.ceil(maxAdded / 2), maxAdded];
+  const grid = yTicks.map(t => {
+    const y = yFor(t);
+    return `<line class="timeline-grid" x1="${pad.l}" y1="${y}" x2="${w - pad.r}" y2="${y}"></line>
+      <text class="timeline-date" x="${pad.l - 8}" y="${y + 3}" text-anchor="end">${t}</text>`;
+  }).join("");
+
+  const bars = visible.map(({ row: r, idx }, localIdx) => {
+    const x = xForIndex(idx);
+    const y = yFor(r.added);
+    const height = Math.max(2, pad.t + innerH - y);
+    const [lo, hi] = state.selectedSpan ? normalizedSpanIndexes() : [-1, -1];
+    const inSel = state.selectedSpan && idx >= lo && idx <= hi;
+    const outside = state.selectedSpan && !inSel;
+    const cls = ["timeline-bar", r.added === 0 ? "zero" : "", r.baseline ? "baseline" : "", inSel ? "inside-selection" : "", outside ? "outside-selection" : ""].filter(Boolean).join(" ");
+
+    const labelEvery = visible.length > 45 ? 5 : visible.length > 28 ? 3 : 1;
+    const showLabel = r.baseline || idx === data.length - 1 || localIdx % labelEvery === 0 || r.added > 0;
+    const labelY = h - 36;
+    const dateY = h - 20;
+    const dateLabel = r.curr_d ? r.curr_d.slice(2, 7) : "";
+
+    return `
+      <rect class="${cls}" data-index="${idx}" x="${x - barW/2}" y="${y}" width="${barW}" height="${height}" rx="2">
+        <title>${r.curr_v} ${r.curr_d || ""}: ${r.added} added${r.baseline ? " baseline" : ""}</title>
+      </rect>
+      ${showLabel ? `<text class="timeline-label" x="${x}" y="${labelY}" text-anchor="middle">${escapeHtml(r.curr_v.replace(/^v/, ""))}</text>` : ""}
+      ${showLabel && canUseDate ? `<text class="timeline-date" x="${x}" y="${dateY}" text-anchor="middle">${escapeHtml(dateLabel)}</text>` : ""}
+    `;
+  }).join("");
+
+  const zoomLabel = state.timelineView
+    ? `Zoomed: ${data[viewStartIdx]?.curr_v || ""} → ${data[viewEndIdx]?.curr_v || ""}. Wheel to X-zoom around cursor. Drag background to brush. Drag handles to resize. Shift+drag to pan. Single click outside span resets.`
+    : `Wheel to X-zoom around cursor. Drag background to brush. Drag handles to resize. Shift+drag to pan. Single click outside span resets.`;
+
+  els.chart.innerHTML = `
+    <svg class="timeline-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="barGrad" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#3f8f0a"></stop>
+          <stop offset="62%" stop-color="#95ec1b"></stop>
+          <stop offset="100%" stop-color="#dff722"></stop>
+        </linearGradient>
+      </defs>
+      <rect class="timeline-hitbox" x="${pad.l}" y="${pad.t}" width="${innerW}" height="${innerH}"></rect>
+      ${grid}
+      ${selectionLayer}
+      <line class="timeline-axis" x1="${pad.l}" y1="${pad.t + innerH}" x2="${w - pad.r}" y2="${pad.t + innerH}"></line>
+      <line class="timeline-axis" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${pad.t + innerH}"></line>
+      ${bars}
+      <text class="timeline-date" x="${pad.l}" y="${h - 4}" text-anchor="start">${canUseDate ? "date axis" : "release order"}</text>
+    </svg>
+    <div class="timeline-zoom-note">${escapeHtml(zoomLabel)}</div>
+  `;
+
+  const svg = els.chart.querySelector("svg");
+
+  svg.addEventListener("wheel", ev => {
+    ev.preventDefault();
+    const idx = nearestTimelineIndex(ev, svg, data, xForIndex);
+    zoomTimelineAt(idx, ev.deltaY < 0 ? 0.72 : 1.38);
+  }, { passive: false });
+
+  svg.addEventListener("pointerdown", ev => {
+    const target = ev.target;
+    const idx = nearestTimelineIndex(ev, svg, data, xForIndex);
+    const inExistingSpan = state.selectedSpan && (() => {
+      const [lo, hi] = normalizedSpanIndexes();
+      return idx >= lo && idx <= hi;
+    })();
+
+    if (target.dataset?.handle) {
+      state.timelineDrag = { type: target.dataset.handle, pointerId: ev.pointerId, moved: false };
+    } else if (ev.shiftKey) {
+      state.timelineDrag = { type: "pan", pointerId: ev.pointerId, startX: ev.clientX, startView: { ...(state.timelineView || { start: 0, end: data.length - 1 }) }, moved: false };
+    } else {
+      // Do not commit selection yet. A single click outside an existing span clears it.
+      // A real drag creates a brush span.
+      state.timelineDrag = {
+        type: "pending-brush",
+        pointerId: ev.pointerId,
+        start: idx,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        inExistingSpan,
+        moved: false
+      };
+    }
+
+    svg.setPointerCapture(ev.pointerId);
+  });
+
+  svg.addEventListener("pointermove", ev => {
+    if (!state.timelineDrag) return;
+    const idx = nearestTimelineIndex(ev, svg, data, xForIndex);
+
+    if (state.timelineDrag.type === "pending-brush") {
+      const dx = Math.abs(ev.clientX - state.timelineDrag.startX);
+      const dy = Math.abs(ev.clientY - state.timelineDrag.startY);
+      if (dx > 4 || dy > 4) {
+        state.timelineDrag.type = "brush";
+        state.timelineDrag.moved = true;
+        state.selectedSpan = { start: state.timelineDrag.start, end: idx };
+        renderAll();
+      }
+      return;
+    }
+
+    if (state.timelineDrag.type === "start") {
+      const end = state.selectedSpan?.end ?? idx;
+      state.selectedSpan = { start: idx, end };
+    } else if (state.timelineDrag.type === "end") {
+      const start = state.selectedSpan?.start ?? idx;
+      state.selectedSpan = { start, end: idx };
+    } else if (state.timelineDrag.type === "brush") {
+      state.selectedSpan = { start: state.timelineDrag.start, end: idx };
+    } else if (state.timelineDrag.type === "pan") {
+      const rect = svg.getBoundingClientRect();
+      const dx = ev.clientX - state.timelineDrag.startX;
+      if (Math.abs(dx) > 3) state.timelineDrag.moved = true;
+      const span = state.timelineDrag.startView.end - state.timelineDrag.startView.start;
+      const shift = -(dx / rect.width) * span;
+      setTimelineView(state.timelineDrag.startView.start + shift, state.timelineDrag.startView.end + shift);
+    }
+
+    renderAll();
+  });
+
+  svg.addEventListener("pointerup", ev => {
+    const drag = state.timelineDrag;
+    state.timelineDrag = null;
+
+    if (drag?.type === "pending-brush") {
+      const idx = nearestTimelineIndex(ev, svg, data, xForIndex);
+      const hadSpan = !!state.selectedSpan;
+
+      if (hadSpan) {
+        const [lo, hi] = normalizedSpanIndexes();
+        const clickedInside = idx >= lo && idx <= hi;
+        if (!clickedInside) {
+          state.selectedSpan = null;
+          state.timelineView = null;
+          renderAll();
+        }
+      } else {
+        // No current span: a single click simply clears/defaults; drag is required to select.
+        state.selectedSpan = null;
+        renderAll();
+      }
+    }
+
+    try { svg.releasePointerCapture(ev.pointerId); } catch {}
+  });
+
+  svg.addEventListener("pointercancel", () => { state.timelineDrag = null; });
+
+  renderSelectionPanel();
+}
+
+function normalizeTimelineView() {
+  const n = state.overview.length;
+  if (!n) {
+    state.timelineView = null;
+    return;
+  }
+  if (!state.timelineView) {
+    state.timelineView = { start: 0, end: n - 1 };
+    return;
+  }
+  setTimelineView(state.timelineView.start, state.timelineView.end);
+}
+
+function setTimelineView(start, end) {
+  const n = state.overview.length;
+  if (!n) {
+    state.timelineView = null;
+    return;
+  }
+
+  const minSpan = Math.min(8, Math.max(1, n - 1));
+  let span = end - start;
+  if (span < minSpan) {
+    const mid = (start + end) / 2;
+    start = mid - minSpan / 2;
+    end = mid + minSpan / 2;
+    span = minSpan;
+  }
+
+  if (start < 0) {
+    end -= start;
+    start = 0;
+  }
+  if (end > n - 1) {
+    start -= (end - (n - 1));
+    end = n - 1;
+  }
+  if (start < 0) start = 0;
+
+  state.timelineView = { start, end };
+}
+
+function zoomTimelineAt(index, factor) {
+  const n = state.overview.length;
+  if (!n) return;
+  const view = state.timelineView || { start: 0, end: n - 1 };
+  const oldSpan = view.end - view.start;
+  const newSpan = Math.min(n - 1, Math.max(Math.min(8, n - 1), oldSpan * factor));
+  const anchorRatio = oldSpan <= 0 ? .5 : (index - view.start) / oldSpan;
+  const start = index - newSpan * anchorRatio;
+  const end = start + newSpan;
+  setTimelineView(start, end);
+  populateTargetKernelOptions();
+  renderAll();
+}
+
+function nearestTimelineIndex(ev, svg, data, xForIndex) {
+  const rect = svg.getBoundingClientRect();
+  const viewBox = svg.viewBox.baseVal;
+  const x = ((ev.clientX - rect.left) / rect.width) * viewBox.width;
+  let best = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < data.length; i++) {
+    const dx = Math.abs(xForIndex(i) - x);
+    if (dx < bestDist) {
+      bestDist = dx;
+      best = i;
+    }
+  }
+  return best;
+}
+
+function renderSelectionPanel() {
+  if (!state.selectedSpan) {
+    els.selectionSummary.textContent = "No span selected";
+    els.selectedPanel.classList.add("hidden");
+    els.selectedSyscalls.innerHTML = "";
+    return;
+  }
+
+  const [lo, hi] = normalizedSpanIndexes();
+  const from = state.overview[lo];
+  const to = state.overview[hi];
+  const items = aggregateSelectedSyscalls();
+
+  els.selectionSummary.textContent = `${from.curr_v} → ${to.curr_v}, ${items.length} syscalls`;
+  els.selectedPanel.classList.remove("hidden");
+
+  const visible = items.slice(0, 160);
+  els.selectedSyscalls.innerHTML = visible.map(s =>
+    `<span class="pill mono" data-syscall="${escapeHtml(s.name)}" data-nr="${Number.isFinite(s.number) ? s.number : ""}" data-abi="${escapeHtml(s.abi || "")}">${escapeHtml(s.name)}</span>`
+  ).join("") + (items.length > visible.length ? `<span class="pill mono">+${items.length - visible.length} more</span>` : "");
+
+  attachSyscallTooltips(els.selectedSyscalls);
+}
+
+const ELF = {
+  ET_REL: 1,
+  ET_EXEC: 2,
+  ET_DYN: 3,
+  EM_X86_64: 62,
+  EM_AARCH64: 183,
+  PT_LOAD: 1,
+  PT_DYNAMIC: 2,
+  PT_INTERP: 3
+};
+
+function readAscii(bytes, off, maxLen) {
+  let s = "";
+  for (let i = off; i < Math.min(bytes.length, off + maxLen); i++) {
+    if (bytes[i] === 0) break;
+    if (bytes[i] >= 32 && bytes[i] < 127) s += String.fromCharCode(bytes[i]);
+    else s += ".";
+  }
+  return s;
+}
+
+function readCString(bytes, off) {
+  let s = "";
+  for (let i = off; i < bytes.length && bytes[i] !== 0; i++) {
+    if (bytes[i] >= 32 && bytes[i] < 127) s += String.fromCharCode(bytes[i]);
+  }
+  return s;
+}
+
+function parseElf(bytes, filename) {
+  if (bytes.length < 64 || bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) {
+    return { ok: false, filename, error: "not ELF" };
+  }
+
+  const cls = bytes[4];
+  const data = bytes[5];
+  if (cls !== 2) return { ok: false, filename, error: "ELF but not ELF64", elfClass: cls };
+  if (data !== 1) return { ok: false, filename, error: "ELF64 but not little-endian", elfData: data };
+
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = off => dv.getUint16(off, true);
+  const u32 = off => dv.getUint32(off, true);
+  const u64 = off => Number(dv.getBigUint64(off, true));
+
+  const e_type = u16(16);
+  const e_machine = u16(18);
+  const e_entry = u64(24);
+  const e_phoff = u64(32);
+  const e_shoff = u64(40);
+  const e_phentsize = u16(54);
+  const e_phnum = u16(56);
+  const e_shentsize = u16(58);
+  const e_shnum = u16(60);
+  const e_shstrndx = u16(62);
+
+  const ph = [];
+  for (let i = 0; i < e_phnum; i++) {
+    const off = e_phoff + i * e_phentsize;
+    if (off + 56 > bytes.length) break;
+    const p_type = u32(off);
+    const p_flags = u32(off + 4);
+    const p_offset = u64(off + 8);
+    const p_vaddr = u64(off + 16);
+    const p_filesz = u64(off + 32);
+    ph.push({ p_type, p_flags, p_offset, p_vaddr, p_filesz, executable: !!(p_flags & 1) });
+  }
+
+  const sections = [];
+  for (let i = 0; i < e_shnum; i++) {
+    const off = e_shoff + i * e_shentsize;
+    if (off + 64 > bytes.length) break;
+    sections.push({
+      idx: i,
+      sh_name: u32(off),
+      sh_type: u32(off + 4),
+      sh_flags: Number(dv.getBigUint64(off + 8, true)),
+      sh_addr: u64(off + 16),
+      sh_offset: u64(off + 24),
+      sh_size: u64(off + 32),
+      sh_link: u32(off + 40),
+      sh_entsize: u64(off + 56),
+      name: ""
+    });
+  }
+
+  if (sections[e_shstrndx]) {
+    const shstr = sections[e_shstrndx];
+    for (const sec of sections) {
+      sec.name = readCString(bytes, shstr.sh_offset + sec.sh_name);
+    }
+  }
+
+  let interpreter = "";
+  for (const p of ph) {
+    if (p.p_type === ELF.PT_INTERP) interpreter = readCString(bytes, p.p_offset);
+  }
+
+  const needed = parseNeededLibraries(bytes, sections);
+  const dynSymbols = parseDynamicSymbols(bytes, sections);
+  const modinfo = parseModInfo(bytes, sections);
+  const moduleLikely = e_type === ELF.ET_REL || filename.endsWith(".ko") || !!modinfo.vermagic;
+
+  return {
+    ok: true,
+    filename,
+    bytes: bytes.length,
+    e_type,
+    e_machine,
+    e_entry,
+    ph,
+    sections,
+    interpreter,
+    needed,
+    dynSymbols,
+    modinfo,
+    moduleLikely,
+    elfKind: e_type === ELF.ET_REL ? "ET_REL" : e_type === ELF.ET_EXEC ? "ET_EXEC" : e_type === ELF.ET_DYN ? "ET_DYN/PIE/.so" : `ET_${e_type}`,
+    arch: e_machine === ELF.EM_X86_64 ? "x86-64" : e_machine === ELF.EM_AARCH64 ? "arm64" : `machine ${e_machine}`,
+    staticLikely: !interpreter && needed.length === 0 && !moduleLikely
+  };
+}
+
+function parseNeededLibraries(bytes, sections) {
+  const dynstr = sections.find(s => s.name === ".dynstr");
+  const dynamic = sections.find(s => s.name === ".dynamic");
+  if (!dynstr || !dynamic || !dynamic.sh_entsize) return [];
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = [];
+  for (let off = dynamic.sh_offset; off + 16 <= dynamic.sh_offset + dynamic.sh_size; off += 16) {
+    const tag = Number(dv.getBigInt64(off, true));
+    const val = Number(dv.getBigUint64(off + 8, true));
+    if (tag === 1) out.push(readCString(bytes, dynstr.sh_offset + val));
+  }
+  return out;
+}
+
+function parseDynamicSymbols(bytes, sections) {
+  const dynsym = sections.find(s => s.name === ".dynsym");
+  const dynstr = sections.find(s => s.name === ".dynstr");
+  if (!dynsym || !dynstr || !dynsym.sh_entsize) return [];
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = [];
+  const count = Math.floor(dynsym.sh_size / dynsym.sh_entsize);
+  for (let i = 0; i < count; i++) {
+    const off = dynsym.sh_offset + i * dynsym.sh_entsize;
+    if (off + 24 > bytes.length) break;
+    const st_name = dv.getUint32(off, true);
+    const st_info = bytes[off + 4];
+    const st_shndx = dv.getUint16(off + 6, true);
+    const name = readCString(bytes, dynstr.sh_offset + st_name);
+    if (name) out.push({ name, bind: st_info >> 4, type: st_info & 0xf, imported: st_shndx === 0 });
+  }
+  return out;
+}
+
+function parseModInfo(bytes, sections) {
+  const sec = sections.find(s => s.name === ".modinfo");
+  const info = {};
+  if (!sec) return info;
+  const end = Math.min(bytes.length, sec.sh_offset + sec.sh_size);
+  let start = sec.sh_offset;
+  for (let i = sec.sh_offset; i <= end; i++) {
+    if (i === end || bytes[i] === 0) {
+      if (i > start) {
+        const s = readAscii(bytes, start, i - start);
+        const eq = s.indexOf("=");
+        if (eq > 0) info[s.slice(0, eq)] = s.slice(eq + 1);
+      }
+      start = i + 1;
+    }
+  }
+  return info;
+}
+
+function executableRanges(elf, bytes) {
+  const ranges = [];
+  if (els.scanAllBytes?.checked) {
+    ranges.push({ start: 0, end: bytes.length, vaddr: 0, label: "all-bytes" });
+    return ranges;
+  }
+  for (const p of elf.ph || []) {
+    if (p.p_type === ELF.PT_LOAD && p.executable && p.p_filesz > 0) {
+      ranges.push({ start: p.p_offset, end: Math.min(bytes.length, p.p_offset + p.p_filesz), vaddr: p.p_vaddr, label: "PT_LOAD+x" });
+    }
+  }
+  return ranges;
+}
+
+function scanX86_64Syscalls(bytes, elf) {
+  const ranges = executableRanges(elf, bytes);
+  const sites = [];
+  for (const r of ranges) {
+    for (let i = r.start; i + 1 < r.end; i++) {
+      if (bytes[i] === 0x0f && bytes[i + 1] === 0x05) {
+        const resolved = resolveX86SyscallNumber(bytes, r.start, i);
+        const fileOffset = i;
+        const vaddr = r.vaddr + (i - r.start);
+        sites.push({
+          filename: elf.filename,
+          offset: fileOffset,
+          vaddr,
+          range: r.label,
+          arch: "x86-64",
+          dispatch: "syscall",
+          resolved: resolved.number !== null,
+          number: resolved.number,
+          confidence: resolved.confidence,
+          pattern: resolved.pattern,
+          reason: resolved.reason
+        });
+      }
+    }
+  }
+  return sites;
+}
+
+function resolveX86SyscallNumber(bytes, rangeStart, syscallOff) {
+  const start = Math.max(rangeStart, syscallOff - 32);
+
+  for (let j = syscallOff - 5; j >= start; j--) {
+    // mov eax, imm32
+    if (bytes[j] === 0xb8 && j + 5 <= syscallOff) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset + j + 1, 4);
+      return { number: dv.getUint32(0, true), confidence: "high", pattern: "mov eax, imm32", reason: "" };
+    }
+  }
+
+  for (let j = syscallOff - 7; j >= start; j--) {
+    // mov rax, imm32 sign-extended: 48 c7 c0 imm32
+    if (bytes[j] === 0x48 && bytes[j+1] === 0xc7 && bytes[j+2] === 0xc0 && j + 7 <= syscallOff) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset + j + 3, 4);
+      return { number: dv.getUint32(0, true), confidence: "high", pattern: "mov rax, imm32", reason: "" };
+    }
+  }
+
+  for (let j = syscallOff - 10; j >= start; j--) {
+    // movabs rax, imm64: 48 b8 imm64
+    if (bytes[j] === 0x48 && bytes[j+1] === 0xb8 && j + 10 <= syscallOff) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset + j + 2, 8);
+      const val = dv.getBigUint64(0, true);
+      if (val <= BigInt(Number.MAX_SAFE_INTEGER)) {
+        return { number: Number(val), confidence: val <= 0xffffffffn ? "high" : "medium", pattern: "movabs rax, imm64", reason: "" };
+      }
+    }
+  }
+
+  for (let j = syscallOff - 2; j >= start; j--) {
+    // xor eax,eax: 31 c0 OR sub eax,eax: 29 c0
+    if ((bytes[j] === 0x31 || bytes[j] === 0x29) && bytes[j+1] === 0xc0) {
+      return { number: 0, confidence: "medium", pattern: bytes[j] === 0x31 ? "xor eax,eax" : "sub eax,eax", reason: "zeroed eax before syscall" };
+    }
+  }
+
+  return { number: null, confidence: "low", pattern: "unresolved", reason: "rax/eax not an immediate in the nearby window" };
+}
+
+function syscallByNumber(n) {
+  for (const v of state.parsedVersions) {
+    for (const s of v.syscalls || []) {
+      if (Number(s.number) === Number(n)) return s;
+    }
+  }
+  return null;
+}
+
+function firstSeenBySyscallName(name) {
+  return state.firstSeenByName?.get(name) || state.firstSeen.find(r => r.syscall_name === name) || null;
+}
+
+function targetKernelIndex(tag) {
+  return state.parsedVersions.findIndex(v => v.tag === tag);
+}
+
+function isNewerThanTarget(firstVersion, target) {
+  if (!firstVersion || !target) return false;
+  return versionCompare(firstVersion, target) > 0;
+}
+
+function analyzeBinaryScanFile(file, bytes) {
+  const elf = parseElf(bytes, file.name);
+  const warnings = [];
+  const result = { file: file.name, elf, warnings, sites: [], moduleSymbols: [], imports: [] };
+
+  if (!elf.ok) {
+    warnings.push(elf.error || "unsupported file");
+    return result;
+  }
+
+  if (elf.e_machine !== ELF.EM_X86_64) {
+    warnings.push(`Unsupported ISA for static syscall scan: ${elf.arch}. This version scans x86-64 only.`);
+  }
+
+  if (elf.moduleLikely) {
+    warnings.push("Kernel module / relocatable ELF: syscalls are a user→kernel ABI; module analysis uses symbols instead.");
+    result.moduleSymbols = elf.dynSymbols.filter(s => s.imported).map(s => s.name).sort();
+    return result;
+  }
+
+  if (!elf.staticLikely) {
+    warnings.push("Dynamically linked or shared object. Direct syscall scan may miss libc/runtime behavior unless linked .so files are uploaded too.");
+  }
+
+  result.imports = elf.dynSymbols.filter(s => s.imported).map(s => s.name).sort();
+
+  if (elf.e_machine === ELF.EM_X86_64) {
+    result.sites = scanX86_64Syscalls(bytes, elf);
+    if (!result.sites.length) warnings.push("No direct x86-64 syscall instructions found in scanned ranges.");
+  }
+
+  return result;
+}
+
+function rebuildBinaryScanTables(results) {
+  const syscallCounts = new Map();
+  const sites = [];
+  const modules = [];
+  const warnings = [];
+
+  for (const res of results) {
+    const elf = res.elf;
+    const siteCount = res.sites.length;
+    const resolvedCount = res.sites.filter(s => s.resolved).length;
+    const unresolvedCount = siteCount - resolvedCount;
+    const imports = res.imports || [];
+
+    warnings.push(...(res.warnings || []).map(w => `${res.file}: ${w}`));
+
+    state.binaryFiles.push({
+      file: res.file,
+      type: elf.ok ? elf.elfKind : "unsupported",
+      arch: elf.ok ? elf.arch : "",
+      static_likely: elf.ok && elf.staticLikely ? "yes" : "no",
+      interpreter: elf.ok ? elf.interpreter : "",
+      needed: elf.ok ? (elf.needed || []).join(",") : "",
+      direct_sites: siteCount,
+      resolved: resolvedCount,
+      unresolved: unresolvedCount,
+      imports: imports.slice(0, 12).join(","),
+      warnings: (res.warnings || []).join(" | ")
+    });
+
+    if (elf.ok && elf.moduleLikely) {
+      const mod = elf.modinfo || {};
+      modules.push({
+        file: res.file,
+        vermagic: mod.vermagic || "",
+        license: mod.license || "",
+        depends: mod.depends || "",
+        imported_symbols: (res.moduleSymbols || []).slice(0, 80).join(","),
+        imported_count: (res.moduleSymbols || []).length
+      });
+    }
+
+    for (const site of res.sites || []) {
+      let name = "unknown";
+      let first = null;
+      let tooHigh = false;
+
+      if (site.resolved) {
+        const sys = syscallByNumber(site.number);
+        if (sys) {
+          name = sys.name;
+          first = firstSeenBySyscallName(name);
+        } else {
+          tooHigh = true;
+        }
+      }
+
+      const row = {
+        file: site.filename,
+        offset: `0x${site.offset.toString(16)}`,
+        vaddr: `0x${site.vaddr.toString(16)}`,
+        number: site.resolved ? site.number : "",
+        syscall: name,
+        first_version: first?.version_first_seen || "",
+        first_date: first?.date_first_seen || "",
+        category: name !== "unknown" ? guessSubsystem(name) : "unknown",
+        confidence: site.confidence,
+        pattern: site.pattern,
+        reason: tooHigh ? "resolved number not in known x86-64 syscall table" : site.reason,
+        newer_than_target: first && els.targetKernel?.value ? (isNewerThanTarget(first.version_first_seen, els.targetKernel.value) ? "yes" : "no") : "",
+        too_high: tooHigh ? "yes" : "no"
+      };
+      sites.push(row);
+
+      const key = site.resolved ? `${site.number}:${name}` : `unknown:${site.filename}:${site.offset}`;
+      const cur = syscallCounts.get(key) || {
+        syscall: name,
+        number: site.resolved ? site.number : "",
+        count: 0,
+        files: new Set(),
+        first_version: row.first_version,
+        first_date: row.first_date,
+        category: row.category,
+        confidence: site.confidence,
+        newer_than_target: row.newer_than_target,
+        too_high: row.too_high
+      };
+      cur.count += 1;
+      cur.files.add(site.filename);
+      if (confidenceRank(site.confidence) > confidenceRank(cur.confidence)) cur.confidence = site.confidence;
+      syscallCounts.set(key, cur);
+    }
+  }
+
+  state.binarySyscalls = [...syscallCounts.values()].map(r => ({ ...r, files: [...r.files].join(",") }));
+  state.binarySites = sites;
+  state.binaryModules = modules;
+  state.binaryWarnings = warnings;
+}
+
+function confidenceRank(c) {
+  return c === "high" ? 3 : c === "medium" ? 2 : c === "low" ? 1 : 0;
+}
+
+async function scanBinaryFiles(files) {
+  await ensureDbReady();
+  if (!state.firstSeen.length) {
+    await refreshStateFromDb(true);
+  }
+
+  state.binaryFiles = [];
+  state.binarySyscalls = [];
+  state.binarySites = [];
+  state.binaryModules = [];
+  state.binaryWarnings = [];
+
+  const results = [];
+  for (const file of files) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    results.push(analyzeBinaryScanFile(file, bytes));
+  }
+
+  rebuildBinaryScanTables(results);
+  renderAll();
+  log(`BINSCAN\t${files.length} files\t${state.binarySites.length} syscall sites\t${state.binarySites.filter(s => s.syscall !== "unknown").length} resolved`);
+}
+
+function renderBinaryCards() {
+  if (!els.binaryCards) return;
+  if (!state.binaryFiles.length && state.activeTab === "binaryScan") {
+    els.binaryCards.innerHTML = `
+      <div class="card">
+        <div class="label">Waiting for files</div>
+        <div class="value">drop</div>
+        <div class="hint">Use the large drop zone above or drag files anywhere onto the page.</div>
+      </div>
+    `;
+    return;
+  }
+  const files = state.binaryFiles.length;
+  const sites = state.binarySites.length;
+  const resolved = state.binarySites.filter(s => s.syscall !== "unknown" && s.too_high !== "yes").length;
+  const indirect = state.binarySites.filter(s => s.syscall === "unknown" && !s.number).length;
+  const tooHigh = state.binarySites.filter(s => s.too_high === "yes").length;
+  const newer = state.binarySites.filter(s => s.newer_than_target === "yes").length;
+  const floorRows = state.binarySites.filter(s => s.first_version).sort((a, b) => versionCompare(b.first_version, a.first_version));
+  const floor = floorRows[0]?.first_version || "n/a";
+
+  els.binaryCards.innerHTML = [
+    ["Files", files, state.binaryModules.length ? `${state.binaryModules.length} module-ish` : "ELF/static scan"],
+    ["Syscall sites", sites, `${resolved} resolved · ${indirect} indirect`],
+    ["Kernel floor", floor, "static direct syscall estimate"],
+    ["Target newer", newer, tooHigh ? `${tooHigh} unknown high numbers` : "vs selected kernel"]
+  ].map(([label, value, hint]) => `
+    <div class="card">
+      <div class="label">${escapeHtml(label)}</div>
+      <div class="value">${escapeHtml(value)}</div>
+      <div class="hint">${escapeHtml(hint)}</div>
+    </div>
+  `).join("");
+}
+
+function populateTargetKernelOptions() {
+  if (!els.targetKernel) return;
+  const old = els.targetKernel.value;
+  const tags = state.parsedVersions.map(v => v.tag);
+  els.targetKernel.innerHTML = tags.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("");
+  if (old && tags.includes(old)) els.targetKernel.value = old;
+  else if (tags.includes("v4.4")) els.targetKernel.value = "v4.4";
+  else if (tags.length) els.targetKernel.value = tags[0];
+}
+
+const COLUMNS = {
+  overview: [
+    ["curr_v", "Curr"],
+    ["curr_d", "Curr date"],
+    ["prev_v", "Prev"],
+    ["prev_d", "Prev date"],
+    ["added", "Added"],
+    ["removed", "Removed"],
+    ["current", "Current"],
+    ["new_syscalls", "New syscalls"]
+  ],
+  firstSeen: [
+    ["syscall_name", "Syscall"],
+    ["version_first_seen", "First version"],
+    ["date_first_seen", "Date"],
+    ["number", "No."],
+    ["abi", "ABI"],
+    ["subsystem_guess", "Subsystem"],
+    ["summary_source", "Summary source"],
+    ["summary", "Summary"],
+    ["arg_types_guess", "Arg types guess"],
+    ["entrypoint", "Entrypoint"],
+    ["source_file", "Source"]
+  ],
+  unknowns: [
+    ["syscall_name", "Syscall"],
+    ["version_first_seen", "First version"],
+    ["date_first_seen", "Date"],
+    ["number", "No."],
+    ["subsystem_guess", "Subsystem"],
+    ["summary_source", "Summary source"],
+    ["summary", "Summary"],
+    ["arg_types_guess", "Arg types guess"],
+    ["source_file", "Source"]
+  ],
+  binaryScan: [
+    ["syscall", "Syscall"],
+    ["number", "No."],
+    ["count", "Count"],
+    ["first_version", "Floor"],
+    ["first_date", "Date"],
+    ["category", "Category"],
+    ["confidence", "Confidence"],
+    ["newer_than_target", "> target"],
+    ["too_high", "Too high"],
+    ["files", "Files"]
+  ],
+  versions: [
+    ["tag", "Version"],
+    ["syscall_count", "Syscalls"],
+    ["source_path", "Source path"],
+    ["sha256", "SHA-256"],
+    ["parsed_at", "Parsed at"]
+  ],
+  rawCache: [
+    ["tag", "Version"],
+    ["path", "Path"],
+    ["encoding", "Encoding"],
+    ["bytes_raw", "Raw bytes"],
+    ["bytes_stored", "Stored bytes"],
+    ["sha256", "SHA-256"],
+    ["fetched_at", "Fetched at"]
+  ]
+};
+function currentRows() {
+  if (state.activeTab === "overview") return state.selectedSpan ? selectedOverviewRows() : state.overview;
+  if (state.activeTab === "firstSeen") {
+    if (!state.selectedSpan) return state.firstSeen;
+    const names = new Set(aggregateSelectedSyscalls().map(s => s.name));
+    return state.firstSeen.filter(r => names.has(r.syscall_name));
+  }
+  if (state.activeTab === "unknowns") return state.unknowns;
+  if (state.activeTab === "binaryScan") {
+    if (state.binaryView === "files") return state.binaryFiles;
+    if (state.binaryView === "sites") return state.binarySites;
+    if (state.binaryView === "modules") return state.binaryModules;
+    return state.binarySyscalls;
+  }
+  if (state.activeTab === "versions") return state.parsedVersions;
+  if (state.activeTab === "rawCache") return state.rawCache;
+  return [];
+}
+function valueForSort(row, key) {
+  const v = row[key];
+  if (Array.isArray(v)) return v.join(",");
+  return v ?? "";
+}
+
+function rowMatches(row, q) {
+  if (!q) return true;
+  const hay = JSON.stringify(row).toLowerCase();
+  return hay.includes(q.toLowerCase());
+}
+
+function columnsForActiveTab() {
+  if (state.activeTab !== "binaryScan") return COLUMNS[state.activeTab];
+
+  const view = state.binaryView || "syscalls";
+  if (view === "files") return [
+    ["file", "File"], ["type", "Type"], ["arch", "Arch"], ["static_likely", "Static"], ["direct_sites", "Sites"],
+    ["resolved", "Resolved"], ["unresolved", "Unresolved"], ["interpreter", "Interpreter"], ["needed", "Needed"], ["warnings", "Warnings"]
+  ];
+  if (view === "sites") return [
+    ["file", "File"], ["offset", "Offset"], ["vaddr", "Vaddr"], ["syscall", "Syscall"], ["number", "No."],
+    ["first_version", "Floor"], ["category", "Category"], ["confidence", "Confidence"], ["pattern", "Pattern"], ["reason", "Reason"], ["newer_than_target", "> target"], ["too_high", "Too high"]
+  ];
+  if (view === "modules") return [
+    ["file", "File"], ["vermagic", "Vermagic"], ["license", "License"], ["depends", "Depends"], ["imported_count", "Imports"], ["imported_symbols", "Imported symbols"]
+  ];
+  return COLUMNS.binaryScan;
+}
+
+function renderTable() {
+  const cols = columnsForActiveTab();
+
+  els.thead.innerHTML = `<tr>${cols.map(([key, label]) => `
+    <th data-sort="${escapeHtml(key)}">${escapeHtml(label)}<span class="sort">${state.sortKey === key ? (state.sortDir === "asc" ? "▲" : "▼") : ""}</span></th>
+  `).join("")}</tr>`;
+
+  const q = els.filter.value.trim();
+  const filtered = currentRows().filter(r => rowMatches(r, q));
+
+  filtered.sort((a, b) => {
+    const av = valueForSort(a, state.sortKey);
+    const bv = valueForSort(b, state.sortKey);
+    let cmp;
+    if (typeof av === "number" && typeof bv === "number") cmp = av - bv;
+    else if (/^v\d/.test(String(av)) && /^v\d/.test(String(bv))) cmp = versionCompare(av, bv);
+    else cmp = String(av).localeCompare(String(bv), undefined, { numeric: true });
+    return state.sortDir === "asc" ? cmp : -cmp;
+  });
+
+  const pageSize = Number(els.pageSize.value);
+  const maxPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
+  state.page = Math.min(state.page, maxPage);
+
+  const start = state.page * pageSize;
+  const pageRows = filtered.slice(start, start + pageSize);
+
+  els.tbody.innerHTML = pageRows.map(r => {
+    const rowClass = (state.activeTab === "overview" && !r.baseline && r.added === 0 && r.removed === 0) ? "zero-row" : "";
+    return `<tr class="${rowClass}">${cols.map(([key]) => `<td>${renderCell(r, key)}</td>`).join("")}</tr>`;
+  }).join("");
+
+  els.tableStatus.textContent = `${filtered.length} matching rows. Showing ${filtered.length ? start + 1 : 0}-${Math.min(start + pageSize, filtered.length)}. Page ${state.page + 1}/${maxPage + 1}.`;
+
+  attachSyscallTooltips(els.tbody);
+
+  for (const th of els.thead.querySelectorAll("th")) {
+    th.addEventListener("click", () => {
+      const key = th.dataset.sort;
+      if (state.sortKey === key) state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+      else { state.sortKey = key; state.sortDir = state.activeTab === "binaryScan" ? "desc" : "asc"; }
+      state.page = 0;
+      renderTable();
+    });
+  }
+}
+
+function renderCell(row, key) {
+  const v = row[key];
+
+  if (key === "new_syscalls" || key === "removed_syscalls") {
+    const items = key === "new_syscalls"
+      ? sortSyscallItems(row.new_syscall_items || (Array.isArray(v) ? v.map(name => ({ name, number: Number.MAX_SAFE_INTEGER })) : []))
+      : (Array.isArray(v) ? v.map(name => ({ name, number: Number.MAX_SAFE_INTEGER })) : []);
+
+    if (!items.length) return `<span class="dim">none</span>`;
+
+    const compact = els.compactView.checked;
+    const visible = compact ? items.slice(0, 12) : items;
+    const pills = visible.map(s =>
+      `<span class="pill mono" data-syscall="${escapeHtml(s.name)}" data-nr="${Number.isFinite(s.number) ? s.number : ""}" data-abi="${escapeHtml(s.abi || "")}" title="${escapeHtml(syscallSummary(s))}">${escapeHtml(s.name)}</span>`
+    ).join("");
+    const more = compact && items.length > visible.length
+      ? `<details style="margin-top:.35rem;"><summary>+${items.length - visible.length} more</summary><div class="pill-list" style="margin-top:.5rem;">${items.slice(visible.length).map(s => `<span class="pill mono" data-syscall="${escapeHtml(s.name)}" data-nr="${Number.isFinite(s.number) ? s.number : ""}" data-abi="${escapeHtml(s.abi || "")}">${escapeHtml(s.name)}</span>`).join("")}</div></details>`
+      : "";
+    return `<div class="pill-list">${pills}</div>${more}`;
+  }
+
+  if (key === "summary_source") {
+    const cls = summarySourceClass(v);
+    return `<span class="source-badge ${cls}">${escapeHtml(v || "none")}</span>`;
+  }
+
+  if (key === "summary") {
+    return `<span class="${row.summary_source === "none" ? "dim" : ""}">${escapeHtml(v || "")}</span>`;
+  }
+
+  if (key === "confidence") {
+    return `<span class="mono confidence-${escapeHtml(v || "low")}">${escapeHtml(v || "")}</span>`;
+  }
+
+  if (key === "newer_than_target" || key === "too_high") {
+    if (v === "yes") return `<span class="source-badge none">yes</span>`;
+    if (v === "no") return `<span class="dim mono">no</span>`;
+    return `<span class="dim">—</span>`;
+  }
+
+  if ((key === "added" || key === "removed" || key === "current" || key === "syscall_count" || key === "count" || key === "resolved" || key === "unresolved" || key === "direct_sites") && Number(v) === 0) {
+    return `<span class="zero-cell mono">0</span>`;
+  }
+
+  if (key === "prev_v" || key === "prev_d") {
+    return `<span class="dim"><code>${escapeHtml(v || "")}</code></span>`;
+  }
+
+  if ((key.endsWith("_d") || key.includes("date")) && !v) {
+    return `<span class="date-missing">—</span>`;
+  }
+
+  if (key === "syscall_name" || key === "syscall") {
+    if (!v || v === "unknown") return `<span class="source-badge none">unknown</span>`;
+    return `<span class="pill mono" data-syscall="${escapeHtml(v || "")}" data-nr="${Number.isFinite(Number(row.number)) ? row.number : ""}" data-abi="${escapeHtml(row.abi || "")}">${escapeHtml(v || "")}</span>`;
+  }
+
+  if (key === "subsystem_guess" && v === "unknown") {
+    return `<span class="source-badge none">unknown</span>`;
+  }
+
+  if (key === "arg_types_guess" && v === "unknown") {
+    return `<span class="source-badge none">unknown</span>`;
+  }
+
+  if (key === "sha256") return `<code title="${escapeHtml(v)}">${escapeHtml(String(v || "").slice(0, 20))}${v ? "…" : ""}</code>`;
+  if (key.startsWith("bytes_")) return `<span class="mono">${escapeHtml(formatBytes(v || 0))}</span>`;
+  if (key.includes("path") || key.includes("file") || key === "entrypoint" || key.includes("arg") || key.includes("subsystem") || key === "files" || key === "imports" || key === "warnings" || key === "needed" || key === "interpreter") return `<code>${escapeHtml(v || "")}</code>`;
+  if (key.endsWith("_v") || key === "tag" || key.includes("version") || key === "abi" || key === "first_version") return `<code>${escapeHtml(v || "")}</code>`;
+  return escapeHtml(v ?? "");
+}
+function renderAll() {
+  renderCards();
+  renderChart();
+  renderBinaryCards();
+  if (els.binaryScanPanel) {
+    els.binaryScanPanel.classList.toggle("hidden", state.activeTab !== "binaryScan");
+  }
+  renderTable();
+}
+
+function formatBytes(n) {
+  if (!n) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB"];
+  let v = n, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(i ? 1 : 0)} ${units[i]}`;
+}
+
+function downloadFile(filename, text, type) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+}
+
+function overviewToTsv() {
+  const header = ["curr_v", "curr_d", "prev_v", "prev_d", "added", "removed", "current", "new_syscalls"];
+  const rows = state.overview.map(r => [
+    r.curr_v, r.curr_d, r.prev_v, r.prev_d, r.added, r.removed, r.current, r.new_syscalls.join(",")
+  ].map(tsvEscape).join("\t"));
+  return [header.join("\t"), ...rows].join("\n") + "\n";
+}
+
+function firstSeenToTsv() {
+  const header = COLUMNS.firstSeen.map(([k]) => k);
+  const rows = state.firstSeen.map(r => header.map(k => tsvEscape(r[k])).join("\t"));
+  return [header.join("\t"), ...rows].join("\n") + "\n";
+}
+
+function tsvEscape(v) {
+  return String(v ?? "").replace(/\t/g, " ").replace(/\r?\n/g, " ");
+}
+
+
+async function refreshStateFromDb(fetchMissingDates = false) {
+  state.parsedVersions = (await idbGetAll(state.db, "parsed_versions"))
+    .sort((a, b) => versionCompare(a.tag, b.tag));
+  state.rawCache = (await idbGetAll(state.db, "raw_files"))
+    .sort((a, b) => versionCompare(a.tag, b.tag) || a.path.localeCompare(b.path));
+
+  if (fetchMissingDates && state.parsedVersions.length) {
+    await ensureTagDates(state.parsedVersions.map(v => v.tag), false);
+  }
+
+  const dateRows = await idbGetAll(state.db, "tag_dates");
+  state.tagDates = new Map(dateRows.map(r => [r.tag, r.date || ""]));
+
+  state.overview = buildOverview(state.parsedVersions);
+  state.firstSeen = buildFirstSeen(state.parsedVersions);
+  state.firstSeenByName = new Map(state.firstSeen.map(r => [r.syscall_name, r]));
+  state.unknowns = state.firstSeen.filter(r =>
+    r.subsystem_guess === "unknown" ||
+    r.summary_source === "none" ||
+    r.arg_types_guess === "unknown"
+  );
+
+  await idbPut(state.db, "reports", {
+    name: "x86_64-overview-v1",
+    generated_at: nowIso(),
+    overview: state.overview,
+    first_seen: state.firstSeen,
+    unknowns: state.unknowns,
+    tags: state.parsedVersions.map(v => v.tag),
+    tag_dates: Object.fromEntries(state.tagDates)
+  });
+
+  renderAll();
+}
+
+async function ensureDbReady() {
+  if (state.db) return state.db;
+
+  els.cacheState.textContent = "opening db";
+  state.db = await openDb();
+  await refreshStateFromDb(false);
+  els.cacheState.textContent = "idle";
+  return state.db;
+}
+
+async function run(force = false) {
+  setBusy(true, force ? "refreshing" : "running");
+  els.log.textContent = "";
+
+  try {
+    await ensureDbReady();
+    const tags = linesFromTextArea(els.tagList).sort(versionCompare);
+    const concurrency = Math.max(1, Number(els.fetchConcurrency?.value || 6));
+    let cursor = 0;
+
+    async function worker() {
+      while (cursor < tags.length) {
+        const tag = tags[cursor++];
+        await getParsedVersion(tag, force);
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, tags.length) }, () => worker()));
+    await refreshStateFromDb(true);
+  } catch (e) {
+    els.discoverTags.disabled = false;
+    els.runMissing.disabled = false;
+    els.runAll.disabled = false;
+    els.refreshDates.disabled = false;
+    els.wipeCache.disabled = false;
+    log(`ERROR\t${e.stack || e.message || e}`);
+  } finally {
+    setBusy(false, "idle");
+  }
+}
+
+
+els.discoverTags?.addEventListener("click", async () => {
+  setBusy(true, "discover");
+  try {
+    await discoverReleaseTags();
+  } catch (e) {
+    log(`TAGDISC\tERROR\t${e.message || e}`);
+  } finally {
+    setBusy(false, "idle");
+  }
+});
+
+els.runMissing?.addEventListener("click", () => run(false));
+els.runAll?.addEventListener("click", () => run(true));
+
+async function hardWipeCache() {
+  els.log.textContent = "Wiping local IndexedDB cache...\n";
+  els.cacheState.textContent = "wiping";
+
+  try {
+    if (state.db) {
+      try { state.db.close(); } catch {}
+      state.db = null;
+    }
+
+    await deleteDb(DB_NAME);
+
+    state.parsedVersions = [];
+    state.rawCache = [];
+    state.tagDates = new Map();
+    state.overview = [];
+    state.firstSeen = [];
+    state.firstSeenByName = new Map();
+    state.unknowns = [];
+    state.selectedSpan = null;
+    state.timelineView = null;
+    renderAll();
+
+    state.db = await openDb();
+    await refreshStateFromDb(false);
+
+    els.cacheState.textContent = "idle";
+    els.discoverTags.disabled = false;
+    els.runMissing.disabled = false;
+    els.runAll.disabled = false;
+    els.refreshDates.disabled = false;
+    els.wipeCache.disabled = false;
+
+    log("WIPE\tOK");
+  } catch (e) {
+    els.cacheState.textContent = "wipe error";
+    els.discoverTags.disabled = false;
+    els.runMissing.disabled = false;
+    els.runAll.disabled = false;
+    els.refreshDates.disabled = false;
+    els.wipeCache.disabled = false;
+    log(`WIPE\tERROR\t${e.stack || e.message || e}`);
+  }
+}
+
+els.wipeCache?.addEventListener("click", hardWipeCache);
+
+els.refreshDates.addEventListener("click", async () => {
+  setBusy(true, "dates");
+  try {
+    await ensureDbReady();
+    const tags = state.parsedVersions.map(v => v.tag);
+    await ensureTagDates(tags, true);
+    await refreshStateFromDb(false);
+  } finally {
+    setBusy(false, "idle");
+  }
+});
+
+els.exportJson.addEventListener("click", () => {
+  const payload = {
+    generated_at: nowIso(),
+    overview: state.overview,
+    first_seen: state.firstSeen,
+    unknowns: state.unknowns,
+    unknowns: state.unknowns,
+    tag_dates: Object.fromEntries(state.tagDates),
+    parsed_versions: state.parsedVersions.map(v => ({
+      tag: v.tag,
+      source_path: v.source_path,
+      sha256: v.sha256,
+      parsed_at: v.parsed_at,
+      syscall_count: v.syscall_count
+    }))
+  };
+  downloadFile("linux-syscalls-report.json", JSON.stringify(payload, null, 2), "application/json");
+});
+
+els.exportTsv.addEventListener("click", () => {
+  downloadFile("overview.tsv", overviewToTsv(), "text/tab-separated-values");
+  setTimeout(() => downloadFile("syscall_first_seen.tsv", firstSeenToTsv(), "text/tab-separated-values"), 250);
+});
+
+els.filter.addEventListener("input", () => { state.page = 0; renderTable(); });
+els.pageSize.addEventListener("change", () => { state.page = 0; renderTable(); });
+els.prevPage.addEventListener("click", () => { state.page = Math.max(0, state.page - 1); renderTable(); });
+els.nextPage.addEventListener("click", () => { state.page += 1; renderTable(); });
+els.compactView.addEventListener("change", renderTable);
+els.timelineMode.addEventListener("change", () => { state.timelineView = null; renderChart(); });
+els.syscallOrder.addEventListener("change", () => {
+  state.overview = buildOverview(state.parsedVersions);
+  state.firstSeen = buildFirstSeen(state.parsedVersions);
+  state.firstSeenByName = new Map(state.firstSeen.map(r => [r.syscall_name, r]));
+  state.unknowns = state.firstSeen.filter(r =>
+    r.subsystem_guess === "unknown" ||
+    r.summary_source === "none" ||
+    r.arg_types_guess === "unknown"
+  );
+  renderAll();
+});
+els.clearSelection.addEventListener("click", () => {
+  state.selectedSpan = null;
+  state.timelineView = null;
+  renderAll();
+});
+els.resetZoom.addEventListener("click", () => {
+  state.timelineView = null;
+  renderAll();
+});
+
+for (const tab of document.querySelectorAll(".tab")) {
+  tab.addEventListener("click", () => {
+    for (const t of document.querySelectorAll(".tab")) t.classList.remove("active");
+    tab.classList.add("active");
+    state.activeTab = tab.dataset.tab;
+    state.sortKey = state.activeTab === "binaryScan" ? "count" : COLUMNS[state.activeTab][0][0];
+    state.sortDir = "asc";
+    state.page = 0;
+    renderTable();
+  });
+}
+
+function deleteDb(name) {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.deleteDatabase(name);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error("Database delete blocked by another open tab"));
+  });
+}
+
+
+
+function activateBinaryTab() {
+  const tab = document.querySelector('.tab[data-tab="binaryScan"]');
+  if (tab) tab.click();
+}
+
+let globalDragDepth = 0;
+window.addEventListener("dragenter", ev => {
+  if (![...ev.dataTransfer?.types || []].includes("Files")) return;
+  globalDragDepth += 1;
+  activateBinaryTab();
+  els.globalDropOverlay?.classList.add("visible");
+});
+window.addEventListener("dragover", ev => {
+  if (![...ev.dataTransfer?.types || []].includes("Files")) return;
+  ev.preventDefault();
+});
+window.addEventListener("dragleave", ev => {
+  if (![...ev.dataTransfer?.types || []].includes("Files")) return;
+  globalDragDepth = Math.max(0, globalDragDepth - 1);
+  if (globalDragDepth === 0) els.globalDropOverlay?.classList.remove("visible");
+});
+window.addEventListener("drop", ev => {
+  if (![...ev.dataTransfer?.types || []].includes("Files")) return;
+  ev.preventDefault();
+  globalDragDepth = 0;
+  els.globalDropOverlay?.classList.remove("visible");
+  activateBinaryTab();
+  const files = [...ev.dataTransfer.files];
+  if (files.length) scanBinaryFiles(files);
+});
+
+
+if (els.binaryFileInput) {
+  els.binaryFileInput.addEventListener("change", ev => scanBinaryFiles([...ev.target.files]));
+}
+
+if (els.binaryDropZone) {
+  els.binaryDropZone.addEventListener("dragover", ev => {
+    ev.preventDefault();
+    els.binaryDropZone.classList.add("drag");
+  });
+  els.binaryDropZone.addEventListener("dragleave", () => els.binaryDropZone.classList.remove("drag"));
+  els.binaryDropZone.addEventListener("drop", ev => {
+    ev.preventDefault();
+    els.binaryDropZone.classList.remove("drag");
+    scanBinaryFiles([...ev.dataTransfer.files]);
+  });
+}
+
+els.clearBinaryScan?.addEventListener("click", () => {
+  state.binaryFiles = [];
+  state.binarySyscalls = [];
+  state.binarySites = [];
+  state.binaryModules = [];
+  state.binaryWarnings = [];
+  renderAll();
+});
+
+els.binaryView?.addEventListener("change", () => {
+  state.binaryView = els.binaryView.value;
+  state.sortKey = state.binaryView === "syscalls" ? "count" : columnsForActiveTab()[0][0];
+  state.sortDir = state.binaryView === "syscalls" ? "desc" : "asc";
+  state.page = 0;
+  renderAll();
+});
+
+els.targetKernel?.addEventListener("change", () => {
+  // Re-evaluate target comparison from existing rows.
+  for (const row of state.binarySyscalls) {
+    row.newer_than_target = row.first_version && els.targetKernel.value
+      ? (isNewerThanTarget(row.first_version, els.targetKernel.value) ? "yes" : "no")
+      : "";
+  }
+  for (const row of state.binarySites) {
+    row.newer_than_target = row.first_version && els.targetKernel.value
+      ? (isNewerThanTarget(row.first_version, els.targetKernel.value) ? "yes" : "no")
+      : "";
+  }
+  renderAll();
+});
+
+
+(async function init() {
+  if (els.wipeCache) els.wipeCache.disabled = false;
+
+  try {
+    setBusy(true, "opening db");
+    state.db = await openDb();
+    await refreshStateFromDb(false);
+    setBusy(false, "idle");
+    log("Ready.");
+  } catch (e) {
+    const msg = String(e && (e.stack || e.message || e));
+    els.discoverTags.disabled = false;
+    els.runMissing.disabled = false;
+    els.runAll.disabled = false;
+    els.refreshDates.disabled = false;
+    els.wipeCache.disabled = false;
+    setBusy(false, "error");
+    log(`INIT\tERROR\t${msg}`);
+  }
+})();
+</script>
+</body>
+</html>
